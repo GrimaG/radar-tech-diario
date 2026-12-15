@@ -8,121 +8,15 @@ tags: ["Datadog","Streaming","gRPC","SQL","Python","Performance","Segurança"]
 cover: "/images/2026-12-15-datadog-streaming-memoria-limitada-cover.svg"
 coverAlt: "Processamento em duas fases, fail sets limitados e emissão de PASS apenas com escopo e evidência suficientes."
 draft: false
-reviewed: true
+reviewed: false
 ---
-
-## Laboratório integrado avançado
-
-> **Validação:** projeto novo, execução Docker end-to-end ainda pendente. Os outputs são esperados, não resultados medidos. Ambiente local, sem credenciais reais.
-
-Instale [Docker Compose](https://docs.docker.com/compose/install/); [gRPC Python](https://grpc.io/docs/languages/python/quickstart/), [Psycopg](https://www.psycopg.org/psycopg3/docs/) e [PostgreSQL](https://www.postgresql.org/docs/16/). O Dockerfile instala as libs fixadas e gera stubs. Projeto inspirado no problema de engenharia, não réplica do código proprietário da Datadog.
-
-1. schema.sql gera 100000 endpoints e tabela de findings. PASS exige evidência positiva explícita; ausência de FAIL não basta.
-2. scan.proto define server-streaming. source.py busca páginas por índice, libera conexão antes do yield, gRPC transporta os lotes.
-3. processor.py mantém apenas uma página, confirma cada batch em transação SQL e recupera cursor do sink. Advisory lock por run_id impede dois workers simultâneos para o mesmo run. O universo é estático; em produção use snapshot ou watermark para dados mutáveis.
-```bash
-docker compose config
-docker compose up -d --build
-docker compose ps
-docker compose run --rm processor
-docker compose logs source
-docker compose exec db psql -U lab -d lab -c "select status,count(*) from findings where run_id='demo' group by status"
-docker compose run --rm processor
-```
-Esperado: 100000 linhas; FAIL 14285, UNKNOWN 7792, PASS 77923. O segundo run não duplica. Compare PAGE_SIZE=100 e PAGE_SIZE=1000 em runs independentes: `docker compose run --rm -e RUN_ID=small -e PAGE_SIZE=100 processor`. O heap medido por tracemalloc não é RSS. Interrompa um run com DELAY=0.1 e repita com o mesmo RUN_ID; o cursor retoma o último batch confirmado. Pare source e observe falha de RPC; reinicie e retome. Não há retry automático, TLS, HA ou benchmark comparável ao artigo original. `docker compose down -v` destrói os dados locais.
-
-
-[Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/2026-12-15-datadog-streaming-memoria-limitada); execute `cd labs/2026-12-15-datadog-streaming-memoria-limitada` na raiz do clone.
-
-### Docker Compose
-
-```yaml
-services:
-  db:
-    image: postgres:16-alpine
-    environment: {POSTGRES_USER: lab, POSTGRES_PASSWORD: local-only, POSTGRES_DB: lab}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL","pg_isready -U lab -d lab"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
-  source:
-    build: .
-    command: ["python","source.py"]
-    depends_on:
-      db: {condition: service_healthy}
-    healthcheck:
-      test: ["CMD","python","-c","import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
-      interval: 3s
-      timeout: 4s
-      retries: 20
-  processor:
-    build: .
-    command: ["python","processor.py"]
-    environment: {RUN_ID: demo, PAGE_SIZE: "500"}
-    profiles: ["tools"]
-    depends_on:
-      db: {condition: service_healthy}
-      source: {condition: service_healthy}
-volumes:
-  db-data:
-```
-
-### Implementação central
-
-```python
-import os,time,tracemalloc
-import grpc,psycopg
-import scan_pb2 as pb
-import scan_pb2_grpc as rpc
-run=os.getenv("RUN_ID","demo")
-size=int(os.getenv("PAGE_SIZE","500"))
-delay=float(os.getenv("DELAY","0"))
-tracemalloc.start()
-t0=time.monotonic()
-with psycopg.connect("postgresql://lab:local-only@db/lab",autocommit=True) as db,grpc.insecure_channel("source:50051") as channel:
-    # O lock por sessão impede dois processors no mesmo run_id.
-    db.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))",(run,))
-    cursor=db.execute("SELECT coalesce(max(endpoint_id),0) FROM findings WHERE run_id=%s",(run,)).fetchone()[0]
-    for page in rpc.ScannerStub(channel).Read(pb.Request(cursor=cursor,page_size=size),timeout=600):
-        if not page.endpoints or page.next_cursor!=page.endpoints[-1].id: raise RuntimeError("invalid page")
-        rows=[]
-        for e in page.endpoints:
-            if e.id<=cursor: raise RuntimeError("unordered page")
-            cursor=e.id
-            rows.append((run,e.id,e.evidence if e.evidence in ("PASS","FAIL") else "UNKNOWN"))
-        with db.transaction():
-            with db.cursor() as cur:
-                cur.executemany("INSERT INTO findings VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",rows)
-        if delay: time.sleep(delay)
-    counts=dict(db.execute("SELECT status,count(*) FROM findings WHERE run_id=%s GROUP BY status",(run,)).fetchall())
-    print(counts,"heap_peak_bytes",tracemalloc.get_traced_memory()[1],"seconds",time.monotonic()-t0)
-    assert counts=={"FAIL":14285,"UNKNOWN":7792,"PASS":77923},counts
-```
-
-### Arquivos do projeto
-
-- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/Dockerfile)
-- [requirements.txt](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/requirements.txt)
-- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/compose.yaml)
-- [schema.sql](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/schema.sql)
-- [scan.proto](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/scan.proto)
-- [source.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/source.py)
-- [processor.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/processor.py)
-
----
-
-## Contexto e exemplos complementares
 
 
 ## A notícia e o problema de engenharia
 
 Em 14 de dezembro de 2026, o [blog de engenharia da Datadog](https://www.datadoghq.com/blog/engineering/scaling-api-security-findings-with-streaming-and-bounded-memory/) detalhou uma mudança no processamento de resultados de segurança de APIs. A equipe precisava registrar não apenas violações, mas também avaliações bem-sucedidas. O processamento dessas avaliações passou a utilizar aproximadamente 150 MB de pico tanto para catálogos de 50 mil quanto de dois milhões de endpoints, segundo os experimentos descritos pela empresa. Uma [cobertura externa publicada no mesmo dia](https://reveneau.com/ainews/datadog-api-security-pipeline-streaming-150-mb-bounded-memory) repercute esse resultado, mas não constitui uma reprodução independente do benchmark.
 
-Nesta aula vamos investigar por que guardar uma coleção inteira pode se tornar o gargalo de um sistema, como substituir essa coleção por páginas de tamanho controlado, como preservar o significado de um resultado de segurança e como medir o custo da solução. O laboratório utiliza Python 3.11+ e SQLite, sem dependências ou serviços pagos. Ele é uma implementação didática independente, não uma reprodução do código interno da empresa.
+Nesta aula vamos investigar por que guardar uma coleção inteira pode se tornar o gargalo de um sistema, como substituir essa coleção por páginas de tamanho controlado, como preservar o significado de um resultado de segurança e como medir o custo da solução. O laboratório usa PostgreSQL, um server gRPC e um processor independente, sem serviços pagos. Ele é uma implementação didática independente, não uma reprodução do código interno da empresa.
 
 ## 1. O que muda quando começamos a registrar sucessos?
 
@@ -176,90 +70,9 @@ O último ID confirmado é o cursor. O índice da chave primária permite ao ban
 
 Atenção: a paginação por cursor não cria automaticamente um snapshot consistente. Se os dados forem alterados durante o scan, registros antigos podem mudar depois de serem lidos. Para auditorias que exigem uma visão temporal coerente, considere isolamento de snapshot, uma geração imutável de inventário ou uma estratégia incremental baseada em versões. O laboratório usa dados fixos.
 
-## Ambiente e instalação
-
-Antes de começar, veja [Concorrência](/radar-tech-diario/artigos/fundamentos-01-concorrencia/), [ACID](/radar-tech-diario/artigos/fundamentos-02-acid/) e [Eventos na Netflix](/radar-tech-diario/artigos/fundamentos-05-netflix-eventos/).
-
-- Runtime: Python 3.11 ou superior — [download e instruções oficiais](https://www.python.org/downloads/).
-- Bibliotecas: [sqlite3](https://docs.python.org/3/library/sqlite3.html), [tracemalloc](https://docs.python.org/3/library/tracemalloc.html), [contextlib](https://docs.python.org/3/library/contextlib.html). São módulos da biblioteca padrão: não execute pip install.
-- Verifique a instalação: python3 --version no macOS/Linux ou py -3 --version no Windows; valide SQLite com python3 -c "import sqlite3; print(sqlite3.sqlite_version)" (substitua python3 por py -3 no Windows).
-- Execute os exemplos em uma pasta de teste, usando python3 NOME.py ou py -3 NOME.py, conforme seu sistema. Se o comando não existir, confira a instalação e o PATH. Não é necessário criar conta na AWS ou Datadog.
-
-## 5. Laboratório reproduzível
-
-Crie um diretório vazio e salve o código abaixo como lab.py. Não é necessário instalar bibliotecas. O banco é criado em memória para simplificar o exercício; em produção o inventário pode ocupar disco ou estar em outro serviço.
-
-```bash
-mkdir streaming-lab
-cd streaming-lab
-python --version
-# Salve o código a seguir em lab.py
-python lab.py
-```
-
-```python
-import sqlite3
-import tracemalloc
-from contextlib import closing
-
-def run(n, batch=1000):
-    with closing(sqlite3.connect(':memory:')) as db:
-        db.execute('CREATE TABLE endpoints('
-                   'id INTEGER PRIMARY KEY, '
-                   'scope INTEGER, violation INTEGER)')
-        db.executemany(
-            'INSERT INTO endpoints VALUES(?,?,?)',
-            ((i, int(i%4!=0), int(i%10==0))
-             for i in range(1,n+1)))
-        db.execute('CREATE TABLE findings('
-                   'id INTEGER PRIMARY KEY, status TEXT NOT NULL)')
-        tracemalloc.start()
-        last = 0
-        while True:
-            rows = db.execute(
-                'SELECT id,scope,violation FROM endpoints '
-                'WHERE id>? ORDER BY id LIMIT ?',
-                (last,batch)).fetchall()
-            if not rows:
-                break
-            with db:
-                db.executemany(
-                    'INSERT INTO findings VALUES(?,?) '
-                    'ON CONFLICT(id) DO UPDATE SET '
-                    'status=excluded.status',
-                    ((i,'FAIL' if v else 'PASS')
-                     for i,s,v in rows if s))
-            last = rows[-1][0]
-        _, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        result = dict(db.execute(
-            'SELECT status,count(*) FROM findings GROUP BY status'))
-        assert sum(result.values()) == n-n//4
-        return result, peak
-
-for n in (10000,100000):
-    print(n,run(n))
-```
-
-### Passo 1 — Criar o universo de avaliação
-
-A expressão i%4!=0 torna aplicáveis três de cada quatro entradas. A expressão i%10==0 marca uma violação sintética. Os dados não são evidências de vulnerabilidades reais: servem apenas para produzir um resultado conhecido.
-
-### Passo 2 — Buscar apenas uma página
-
-fetchall não é inerentemente ruim: aqui a consulta já limita a resposta a mil registros. O problema seria chamar fetchall sobre uma consulta sem limite. A variável rows é substituída a cada página; não há uma lista global de endpoints.
-
-### Passo 3 — Registrar resultados incrementalmente
-
-O comando UPSERT usa a chave primária como identidade do resultado. Repetir uma mesma página de dados imutáveis substitui os mesmos registros em vez de inserir duplicatas. O bloco with db delimita uma transação: uma falha durante a gravação não deve deixar metade daquele lote comprometida. O cursor só é atualizado depois do bloco.
-
-### Passo 4 — Interpretar os testes
-
-Para 10 mil entradas, o resultado esperado é 500 FAIL e 7 mil PASS. Para 100 mil, são 5 mil FAIL e 70 mil PASS. Os demais registros estão fora do escopo. Os números de pico retornados por tracemalloc variam entre ambientes; a métrica mede alocações rastreadas de Python, não todo o RSS, nem a memória nativa do SQLite. O banco e a tabela de saída crescem com o número de elementos, mesmo que a lista de trabalho permaneça pequena.
-
 ## 6. Tornando o processamento robusto
 
-O código didático não persiste seu cursor entre processos. Uma implementação de produção pode manter uma tabela de progresso por tenant, regra e geração do inventário. A transação deve gravar resultados e cursor juntos, com a mesma conexão:
+O projeto recupera o cursor pelo maior endpoint_id persistido para um run_id, sob um advisory lock. Isso pressupõe dados estáticos e páginas completas e ordenadas. Uma implementação mais geral pode manter uma tabela de progresso por tenant, regra e geração do inventário. A transação deve gravar resultados e cursor juntos, com a mesma conexão:
 
 ```sql
 BEGIN;
@@ -288,18 +101,227 @@ Em gRPC, o controle de fluxo do transporte ajuda a regular mensagens em trânsit
 
 Meça duração total, registros por segundo, p95 da gravação de lote, pico de RSS, tamanho da fila e falhas de persistência. Um benchmark confiável mantém constantes a versão de runtime, o conjunto de regras e a distribuição dos dados. Use o mesmo ambiente para comparar um baseline que materializa tudo e a implementação paginada. Nunca converta os números do laboratório em uma promessa de desempenho de produção.
 
-Exercícios:
 
-1. Compare batch=100, 1000 e 5000, registrando pico e duração. Explique por que o menor lote pode não ser o mais rápido.
-2. Injete uma exceção no meio de uma transação e verifique que o cursor persistente não avança.
-3. Acrescente uma regra diferente de autenticação e modele a identidade como (tenant, rule, endpoint, generation). Explique por que um ID de endpoint sozinho não é suficiente.
-4. Implemente uma fila de tamanho máximo e faça o consumidor ficar artificialmente lento. Observe como o produtor bloqueia, sem crescimento ilimitado de memória.
+## Laboratório prático — streaming gRPC e PostgreSQL
 
-Pista: para o segundo exercício, crie uma tabela de cursor e atualize-a na mesma transação dos findings. Para o quarto, queue.Queue(maxsize=2) em Python já oferece bloqueio do produtor quando cheia. Uma fila ilimitada não é uma solução.
+> **Validação:** arquivos correspondem ao projeto no GitHub. Execução Docker end-to-end ainda não realizada; outputs esperados, não medidos.
 
-## Resultado de validação do laboratório
+O banco inicializa 100000 endpoints com evidência sintética. O serviço source lê páginas ordenadas por ID de até 1000 registros e as envia por server streaming gRPC na porta 50051. O processor é um client independente que persiste findings por run_id em PostgreSQL, uma página por transação. O advisory lock limita a execução a um processor por run_id. Não é uma reprodução da implementação interna da Datadog.
 
-O algoritmo de paginação e classificação foi executado localmente com 10 mil e 100 mil entradas sintéticas. Os totais obtidos foram, respectivamente, 500 FAIL / 7.000 PASS e 5.000 FAIL / 70.000 PASS. Não foi realizado um benchmark do serviço real da Datadog. Para medir memória do processo inteiro, use RSS e um banco em arquivo ou remoto; tracemalloc não mede alocações nativas do SQLite.
+```text
+db (endpoints)
+  -> source (consulta SQL limitada + gRPC server streaming)
+  -> processor (client, classificação, uma página por vez)
+  -> db (findings e cursor recuperável)
+```
+
+### Ambiente e instalação
+
+Instale [Docker](https://docs.docker.com/get-docker/), [Compose](https://docs.docker.com/compose/install/) e [Git](https://git-scm.com/downloads). O build fornece Python e instala [grpcio 1.76.0](https://pypi.org/project/grpcio/1.76.0/), [grpcio-tools 1.76.0](https://pypi.org/project/grpcio-tools/1.76.0/) e [Psycopg 3.2.6](https://www.psycopg.org/psycopg3/docs/). Consulte [PostgreSQL 16](https://www.postgresql.org/docs/16/) e [gRPC Python](https://grpc.io/docs/languages/python/quickstart/). tracemalloc e time são módulos padrão.
+
+[Projeto completo no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/2026-12-15-datadog-streaming-memoria-limitada/)
+
+```bash
+git clone https://github.com/GrimaG/radar-tech-diario.git
+cd radar-tech-diario/labs/2026-12-15-datadog-streaming-memoria-limitada/
+```
+
+### Infraestrutura, contrato e código
+
+O Compose inicializa PostgreSQL e espera readiness antes de executar source e processor. O Dockerfile gera stubs a partir de scan.proto. A prioridade na classificação sintética é FAIL antes de UNKNOWN; PASS exige evidência positiva, não mera ausência de FAIL.
+
+### `compose.yaml`
+
+```yaml
+services:
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: lab, POSTGRES_PASSWORD: local-only, POSTGRES_DB: lab}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  source:
+    build: .
+    command: ["python","source.py"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  processor:
+    build: .
+    command: ["python","processor.py"]
+    environment: {RUN_ID: demo, PAGE_SIZE: "500"}
+    profiles: ["tools"]
+    depends_on:
+      db: {condition: service_healthy}
+      source: {condition: service_healthy}
+volumes:
+  db-data:
+```
+
+### `Dockerfile`
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. scan.proto
+```
+
+### `requirements.txt`
+
+```text
+grpcio==1.76.0
+grpcio-tools==1.76.0
+psycopg[binary]==3.2.6
+```
+
+### `schema.sql`
+
+```sql
+CREATE TABLE endpoints(id bigint PRIMARY KEY,evidence text NOT NULL);
+INSERT INTO endpoints SELECT i, CASE WHEN i%7=0 THEN 'FAIL' WHEN i%11=0 THEN 'UNKNOWN' ELSE 'PASS' END FROM generate_series(1,100000) i;
+CREATE TABLE findings(run_id text NOT NULL,endpoint_id bigint NOT NULL,status text NOT NULL CHECK(status IN ('PASS','FAIL','UNKNOWN')),PRIMARY KEY(run_id,endpoint_id));
+```
+
+### `scan.proto`
+
+```protobuf
+syntax = "proto3";
+package scan;
+service Scanner { rpc Read (Request) returns (stream Page); }
+message Request { int64 cursor=1; uint32 page_size=2; }
+message Endpoint { int64 id=1; string evidence=2; }
+message Page { repeated Endpoint endpoints=1; int64 next_cursor=2; }
+```
+
+### `source.py`
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+import grpc,psycopg
+import scan_pb2 as pb
+import scan_pb2_grpc as rpc
+DSN="postgresql://lab:local-only@db/lab"
+class Scanner(rpc.ScannerServicer):
+    def Read(self,req,context):
+        if not 1<=req.page_size<=1000 or req.cursor<0:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT,"invalid cursor or page size")
+        cursor=req.cursor
+        while context.is_active():
+            # Paginação por índice; a conexão é liberada antes de transmitir.
+            with psycopg.connect(DSN) as db:
+                rows=db.execute("SELECT id,evidence FROM endpoints WHERE id>%s ORDER BY id LIMIT %s",(cursor,req.page_size)).fetchall()
+            if not rows: return
+            cursor=rows[-1][0]
+            yield pb.Page(endpoints=[pb.Endpoint(id=i,evidence=e) for i,e in rows],next_cursor=cursor)
+            print("cursor",cursor)
+server=grpc.server(ThreadPoolExecutor(max_workers=4),maximum_concurrent_rpcs=4)
+rpc.add_ScannerServicer_to_server(Scanner(),server)
+if not server.add_insecure_port("0.0.0.0:50051"): raise RuntimeError("bind")
+server.start()
+server.wait_for_termination()
+```
+
+### `processor.py`
+
+```python
+import os,time,tracemalloc
+import grpc,psycopg
+import scan_pb2 as pb
+import scan_pb2_grpc as rpc
+run=os.getenv("RUN_ID","demo")
+size=int(os.getenv("PAGE_SIZE","500"))
+delay=float(os.getenv("DELAY","0"))
+tracemalloc.start()
+t0=time.monotonic()
+with psycopg.connect("postgresql://lab:local-only@db/lab",autocommit=True) as db,grpc.insecure_channel("source:50051") as channel:
+    # O lock por sessão impede dois processors no mesmo run_id.
+    db.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))",(run,))
+    cursor=db.execute("SELECT coalesce(max(endpoint_id),0) FROM findings WHERE run_id=%s",(run,)).fetchone()[0]
+    for page in rpc.ScannerStub(channel).Read(pb.Request(cursor=cursor,page_size=size),timeout=600):
+        if not page.endpoints or page.next_cursor!=page.endpoints[-1].id: raise RuntimeError("invalid page")
+        rows=[]
+        for e in page.endpoints:
+            if e.id<=cursor: raise RuntimeError("unordered page")
+            cursor=e.id
+            rows.append((run,e.id,e.evidence if e.evidence in ("PASS","FAIL") else "UNKNOWN"))
+        with db.transaction():
+            with db.cursor() as cur:
+                cur.executemany("INSERT INTO findings VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",rows)
+        if delay: time.sleep(delay)
+    counts=dict(db.execute("SELECT status,count(*) FROM findings WHERE run_id=%s GROUP BY status",(run,)).fetchall())
+    print(counts,"heap_peak_bytes",tracemalloc.get_traced_memory()[1],"seconds",time.monotonic()-t0)
+    assert counts=={"FAIL":14285,"UNKNOWN":7792,"PASS":77923},counts
+```
+
+### Execute e observe em terminais separados
+
+Terminal A:
+
+```bash
+docker compose config
+docker compose up -d --build db source
+docker compose ps
+docker compose logs -f source
+```
+
+Terminal B:
+
+```bash
+docker compose run --rm processor
+docker compose exec db psql -U lab -d lab -c "SELECT status,count(*) FROM findings WHERE run_id='demo' GROUP BY status;"
+```
+
+Esperado: FAIL=14285, UNKNOWN=7792 e PASS=77923, total 100000. O processor imprime também heap_peak_bytes e seconds; esses valores dependem do ambiente. O source imprime os cursores. Repetir o mesmo run_id retoma o maior ID já persistido e não deve criar duplicatas.
+
+Compare page sizes usando runs independentes:
+
+```bash
+docker compose run --rm -e RUN_ID=small -e PAGE_SIZE=100 processor
+docker compose run --rm -e RUN_ID=large -e PAGE_SIZE=1000 processor
+```
+
+O limite de página restringe a quantidade de elementos por lote, mas tracemalloc não mede RSS nem buffers nativos de gRPC/libpq. Compare as medições sem prometer memória constante de todo o sistema. O projeto não implementa o algoritmo de fail sets da Datadog.
+
+### Falha e recuperação
+
+Inicie um run novo com atraso artificial:
+
+```bash
+docker compose run --rm -e RUN_ID=recovery -e DELAY=0.1 processor
+```
+
+Em outro terminal, enquanto o run está ativo, pare source com `docker compose stop source`. O RPC deve falhar; não há retry automático. Consulte o progresso já persistido:
+
+```bash
+docker compose exec db psql -U lab -d lab -c "SELECT count(*),max(endpoint_id) FROM findings WHERE run_id='recovery';"
+docker compose start source
+docker compose ps
+docker compose run --rm -e RUN_ID=recovery processor
+```
+
+Após readiness e conclusão, o mesmo run deve apresentar os três totais esperados, sem duplicação. As páginas são transações completas; a retomada usa dados persistidos e pressupõe inventário imutável. Para observar pressão do consumidor, compare DELAY e PAGE_SIZE, lembrando que o controle de fluxo HTTP/2 e os buffers gRPC podem permitir prefetch. O projeto não mede RSS, não implementa TLS nem HA e não comprova o benchmark original.
+
+Encerre com `docker compose down`; `docker compose down -v` apaga o banco local.
+
+## Exercícios
+
+- Compare PAGE_SIZE=100, 500 e 1000 com runs independentes e registre heap, RSS e duração.
+- Interrompa o processor durante gravação e verifique recuperação a partir da última página persistida.
+- Adicione uma geração de inventário para permitir scans de dados mutáveis.
+- Implemente métricas de latência de lote e limites explícitos de bytes em trânsito.
 
 ## Referências
 
