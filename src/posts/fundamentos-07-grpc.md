@@ -9,46 +9,8 @@ cover: "/images/fundamentos-07-grpc-cover.svg"
 coverAlt: "Contrato proto, código gerado, client stub, server e persistência."
 foundationOrder: 7
 draft: false
-reviewed: true
+reviewed: false
 ---
-
-## Laboratório integrado com containers independentes
-
-> **Status da edição:** laboratório integrado novo, disponibilizado para estudo. A execução Docker end-to-end ainda não foi realizada; os outputs abaixo são esperados, não resultados medidos. Use somente em ambiente local.
-
-Instale [Docker Compose](https://docs.docker.com/compose/install/). [gRPC Python](https://grpc.io/docs/languages/python/quickstart/), [Protocol Buffers](https://protobuf.dev/). O Dockerfile instala grpcio e grpcio-tools e gera os stubs a partir do orders.proto. Server usa volume persistente; client é processo independente e usa DNS do Compose. O bind é 0.0.0.0 somente dentro do container. Sem TLS neste laboratório local.
-
-1. orders.proto define os quatro tipos de RPC.
-2. server.py implementa idempotência transacional e limites de streaming.
-3. client.py usa stub gerado e deadline por RPC. test_orders.py inicia server isolado para casos de teste.
-```bash
-docker compose config
-docker compose up -d --build server
-docker compose ps
-docker compose run --rm client
-docker compose logs server
-docker compose run --rm tests
-docker compose restart server
-docker compose run --rm client
-```
-Esperado: same id: True, quote: 3500, echo: one, echo: two, NOT_FOUND. Os testes não substituem o smoke entre containers. Inspecione o código do server e veja os limites de mensagem, threads e deadline. SQLite serializa writes no volume local; não compartilhe seu arquivo entre hosts, nem trate isso como HA. Produção requer banco externo, TLS, auth, métricas, tracing e testes de carga. `docker compose down -v` apaga o volume.
-
-
-### Código completo, arquivo por arquivo
-
-[Abra o projeto no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-07-grpc). Na raiz do clone, execute `cd labs/fundamentos-07-grpc` antes dos comandos acima.
-
-- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/Dockerfile)
-- [requirements.txt](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/requirements.txt)
-- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/compose.yaml)
-- [orders.proto](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/orders.proto)
-- [server.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/server.py)
-- [client.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/client.py)
-- [test_orders.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/test_orders.py)
-
----
-
-## Fundamentos e exemplos complementares
 
 
 ## 1. Por que gRPC?
@@ -82,52 +44,99 @@ Por exemplo, uma mensagem com campo int32 número 1 igual a 150 pode ser codific
 
 A ordem das mensagens é preservada dentro de cada stream; não existe uma ordem global entre RPCs diferentes. Streaming permite processar incrementalmente, mas ainda precisa de limites. O flow control de HTTP/2 e gRPC não impede sozinho que sua aplicação acumule objetos em uma fila ilimitada.
 
-## 4. Ambiente e instalação
+## 9. Deadlines, retries e status codes
 
-Use [Python 3.11 ou 3.12](https://www.python.org/downloads/) e um terminal. Dependências externas do laboratório: [grpcio 1.76.0](https://pypi.org/project/grpcio/1.76.0/) (runtime), [grpcio-tools 1.76.0](https://pypi.org/project/grpcio-tools/1.76.0/) (compilador e plugin). A versão compatível de protobuf será resolvida pelo pip como dependência. Consulte [Python quickstart](https://grpc.io/docs/languages/python/quickstart/). As versões são um conjunto fixo para reprodução, não uma alegação de que são as mais recentes; avalie updates e advisories antes de produção.
+Uma chamada remota deve ter orçamento de tempo. Imagine um endpoint com deadline de 800 ms: se consumir 300 ms antes de chamar outro serviço, restam aproximadamente 500 ms para o restante, incluindo overhead. Propague o orçamento restante usando context.time_remaining() quando fizer chamadas downstream; observe cancelamento em operações longas. Não assuma que o cancelamento desfaz um commit já realizado.
 
-Bibliotecas padrão sem instalação adicional: sqlite3, uuid, concurrent.futures, contextlib, unittest, pathlib e tempfile. Nenhum recurso cloud é necessário.
+| Status | Significado neste contexto | Decisão |
+|---|---|---|
+| INVALID_ARGUMENT | Payload inválido | Corrigir entrada |
+| NOT_FOUND | Recurso ausente | Tratar ausência |
+| ALREADY_EXISTS | Chave vinculada a outros dados | Não repetir sem corrigir |
+| UNAVAILABLE | Dependência temporariamente indisponível | Retry limitado se seguro |
+| DEADLINE_EXCEEDED | Tempo expirou | Resultado da escrita pode ser desconhecido |
+| RESOURCE_EXHAUSTED | Limite atingido | Reduzir carga ou aguardar |
+| INTERNAL / UNKNOWN | Falha inesperada | Investigar logs e traces |
 
-Crie a pasta e o ambiente virtual:
+Retries precisam de exponential backoff, jitter, limite de tentativas e deadline total. O gRPC suporta políticas de retry por service config; não habilite indiscriminadamente retries de operações mutáveis. A implementação do projeto protege CreateOrder por request_id, mas não simula a perda de resposta nem configura retry automático. Em produção, preserve a chave entre tentativas e valide o comportamento dos intermediários. Veja [Retry](https://grpc.io/docs/guides/retry/) e [Deadlines](https://grpc.io/docs/guides/deadlines/).
+
+## 10. Segurança, observabilidade e deploy
+
+O laboratório usa insecure_channel e add_insecure_port apenas em 127.0.0.1. Para tráfego real, use TLS com certificados verificados (ou mTLS para identidade entre serviços), credenciais apropriadas, autenticação e autorização por método, isolamento por tenant e limites de mensagem e concorrência. Não desabilite a verificação de certificado para contornar erros. Consulte [Authentication](https://grpc.io/docs/guides/auth/).
+
+Adicione interceptors para métricas e tracing. Registre método, status, latência e quantidade de mensagens; não registre payloads sensíveis ou request_id como label de alta cardinalidade. Monitore p95/p99, RPCs ativos, deadlines expirados, tamanho de mensagens, uso do pool, locks no banco e retries. Em Kubernetes, configure health checking, graceful shutdown e load balancing compatível com HTTP/2. Uma conexão persistente pode distribuir chamadas de forma diferente de requisições HTTP/1.1; avalie o comportamento do proxy e do resolver.
+
+gRPC não é a mesma coisa que Kafka: RPC normalmente conecta serviços durante a chamada; um broker persistente desacopla produtores e consumidores e permite replay. REST costuma ser conveniente para APIs públicas e browsers; gRPC-Web ou um gateway pode ser necessário para clients de navegador. Compare requisitos de streaming, interoperabilidade, caching, facilidade de debugging e contratos.
+
+
+## Laboratório prático
+
+> **Validação:** código correspondente ao projeto no GitHub. Execução Docker end-to-end ainda não realizada; outputs esperados, não medidos.
+
+O client é um container independente que resolve server:50051 pelo DNS do Compose. O server registra OrderService, usa SQLite persistente no volume orders e oferece os quatro estilos RPC. O Dockerfile gera os stubs durante o build. O container tests roda testes próprios com server isolado; não substitui o client real pela rede.
+
+### Ambiente e instalação
+
+Instale [Docker](https://docs.docker.com/get-docker/), [Compose](https://docs.docker.com/compose/install/) e [Git](https://git-scm.com/downloads). O Dockerfile fornece Python 3.12 e instala [grpcio 1.76.0](https://pypi.org/project/grpcio/1.76.0/) e [grpcio-tools 1.76.0](https://pypi.org/project/grpcio-tools/1.76.0/); Protobuf é dependência transitiva. Veja [gRPC Python](https://grpc.io/docs/languages/python/quickstart/) e [Protobuf](https://protobuf.dev/). sqlite3, uuid e unittest são padrão.
+
+[Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-07-grpc/)
 
 ```bash
-mkdir grpc-orders
-cd grpc-orders
-python3 -m venv .venv
-source .venv/bin/activate
+git clone https://github.com/GrimaG/radar-tech-diario.git
+cd radar-tech-diario/labs/fundamentos-07-grpc/
 ```
 
-No Windows PowerShell use, dentro da pasta:
+### Infraestrutura e arquivos do projeto
 
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+### `compose.yaml`
+
+```yaml
+services:
+  server:
+    build: .
+    command: ["python","server.py"]
+    environment: {BIND: "0.0.0.0:50051", DB_PATH: "/data/orders.db"}
+    volumes: [orders:/data]
+    healthcheck:
+      test: ["CMD","python","-c","import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  client:
+    build: .
+    command: ["python","client.py"]
+    environment: {GRPC_TARGET: "server:50051"}
+    profiles: ["tools"]
+    depends_on:
+      server: {condition: service_healthy}
+  tests:
+    build: .
+    command: ["python","-m","unittest","-v","test_orders"]
+    profiles: ["tools"]
+volumes:
+  orders:
 ```
 
-Em qualquer plataforma, após ativar:
+### `Dockerfile`
 
-```bash
-python -m pip install --upgrade pip
-python -m pip install grpcio==1.76.0 grpcio-tools==1.76.0
-python -m pip check
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. orders.proto
 ```
 
-Estrutura que vamos montar:
+### `requirements.txt`
 
 ```text
-grpc-orders/
-  orders.proto
-  orders_pb2.py       # gerado
-  orders_pb2_grpc.py  # gerado
-  server.py
-  client.py
-  test_orders.py
-  orders.db           # criado em execução
+grpcio==1.76.0
+grpcio-tools==1.76.0
 ```
 
-## 5. Definindo o contrato
-
-Crie orders.proto:
+### `orders.proto`
 
 ```protobuf
 syntax = "proto3";
@@ -158,19 +167,7 @@ message QuoteResponse { int64 total_cents = 1; }
 message EchoMessage { string text = 1; }
 ```
 
-Gere os módulos Python a partir da raiz do projeto:
-
-```bash
-python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. orders.proto
-```
-
-orders_pb2.py contém as classes de mensagem. orders_pb2_grpc.py contém OrderServiceStub, OrderServiceServicer e a função de registro. Não edite arquivos gerados manualmente; altere o schema e execute o comando novamente. Use o mesmo schema para clients Java, Go ou outras linguagens.
-
-O campo request_id é a identidade estável de uma tentativa de criação. Um retry precisa reutilizá-lo; gerar outro UUID durante o retry criaria uma nova operação de negócio.
-
-## 6. Implementando o server
-
-Salve como server.py:
+### `server.py`
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -289,31 +286,25 @@ def start(path, address="127.0.0.1:50051"):
     return server, port
 
 if __name__ == "__main__":
-    server, port = start("orders.db")
-    print(f"Listening on 127.0.0.1:{port}", flush=True)
+    import os
+    server, port = start(os.getenv("DB_PATH", "orders.db"), os.getenv("BIND", "127.0.0.1:50051"))
+    print(f"Listening on port {port}", flush=True)
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:
         server.stop(2).wait()
 ```
 
-A função start cria o server, registra a implementação e escuta somente no loopback. ThreadPoolExecutor permite atender chamadas concorrentes. Limitamos mensagens recebidas a 64 KiB, RPCs concorrentes a oito e elementos por stream. Essas escolhas são didáticas e não substituem rate limiting, autenticação nem dimensionamento.
-
-CreateOrder usa uma conexão SQLite por chamada. BEGIN IMMEDIATE adquire a posição de escritor antes da leitura. A restrição UNIQUE sobre request_id e a transação garantem que duas chamadas concorrentes com a mesma chave produzam um único pedido. Se a chave já existir e os parâmetros coincidirem, devolvemos o resultado anterior; se forem diferentes, retornamos ALREADY_EXISTS. O commit ocorre antes da resposta. Se a resposta se perder, o retry não repete a criação. O lock local de uma thread não protegeria outras instâncias. SQLite serializa escritores no mesmo arquivo; para múltiplas réplicas, use um banco compartilhado e uma identidade por tenant, com constraint única e transações adequadas. Não compartilhe um SQLite arbitrariamente entre hosts.
-
-ListOrders materializa no máximo cem registros antes de iniciar o stream, evitando manter uma conexão aberta enquanto o client lê lentamente. Não é um export completo: para milhões de registros, combine keyset pagination, streaming, backpressure e um cursor consistente. Quote acumula centavos em inteiro e limita itens e quantidade; não confie em preços enviados por clientes em um sistema real. Echo exemplifica bidirectional streaming; não representa chat autenticado nem um stream de eventos durável.
-
-## 7. Implementando o client e executando
-
-Salve como client.py:
+### `client.py`
 
 ```python
+import os
 import uuid
 import grpc
 import orders_pb2 as pb
 import orders_pb2_grpc as rpc
 
-with grpc.insecure_channel("127.0.0.1:50051") as channel:
+with grpc.insecure_channel(os.getenv("GRPC_TARGET", "127.0.0.1:50051")) as channel:
     grpc.channel_ready_future(channel).result(timeout=5)
     stub = rpc.OrderServiceStub(channel)
     request = pb.CreateOrderRequest(
@@ -340,37 +331,7 @@ with grpc.insecure_channel("127.0.0.1:50051") as channel:
         print("error:", exc.code().name)
 ```
 
-No primeiro terminal, ative o ambiente virtual e rode:
-
-```bash
-python server.py
-```
-
-No segundo terminal, ative o mesmo ambiente e rode:
-
-```bash
-python client.py
-```
-
-Resultado esperado (o UUID varia e pedidos de execuções anteriores podem aparecer):
-
-```text
-same id: True
-get: BOOK
-order: <uuid> BOOK 2
-quote: 3500
-echo: one
-echo: two
-error: NOT_FOUND
-```
-
-O channel é a abstração da conexão e do destino; reutilize-o em vez de abrir um para cada RPC. O stub expõe os métodos do contrato. O timeout de cada chamada é convertido em um deadline pelo runtime. Se o server levar mais tempo, o client pode receber DEADLINE_EXCEEDED mesmo quando a operação já foi confirmada.
-
-![Tipos de RPC e fronteira transacional](/radar-tech-diario/images/fundamentos-07-grpc-modes.svg)
-
-## 8. Testes de integração
-
-Salve como test_orders.py:
+### `test_orders.py`
 
 ```python
 import unittest
@@ -432,49 +393,28 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Execute:
+### Execução, outputs e falhas
 
+Terminal A:
 ```bash
-python -m unittest -v test_orders
+docker compose config
+docker compose up -d --build server
+docker compose ps
+docker compose logs -f server
 ```
+Terminal B:
+```bash
+docker compose run --rm client
+docker compose run --rm tests
+```
+O client chama CreateOrder duas vezes com a mesma chave, GetOrder, ListOrders, Quote e Echo; a última chamada GetOrder usa ID inexistente. Saídas esperadas: same id: True, get: BOOK, quote: 3500, echo: one, echo: two, error: NOT_FOUND. Os IDs são gerados por UUID e variam. Os testes isolados verificam comportamento adicional. Reinicie o server (`docker compose restart server`), aguarde readiness e rode o client novamente: o volume deve manter os pedidos, embora o client gere uma chave nova a cada execução. SQLite é válido para este processo único de persistência, não para um cluster de bancos compartilhando arquivo. A rede local usa gRPC sem TLS; produção exige auth, TLS, métricas e tracing. `docker compose down` preserva o volume; `docker compose down -v` apaga os dados.
 
-Resultado esperado: dois testes com status ok e OK ao final. Cada teste utiliza um banco temporário e um server em porta dinâmica. O primeiro dispara quatro chamadas concorrentes com a mesma chave e consulta diretamente o banco para conferir a cardinalidade. O segundo testa validação, recursos inexistentes e os quatro estilos de RPC. Esses são testes de integração locais, não de carga nem de falha de rede. Revisão: o contrato, o código e as versões fixadas foram inspecionados contra a documentação oficial. A geração com grpcio-tools 1.76.0 e os testes de integração deste projeto não foram executados neste ambiente, pois o compilador não está disponível. A saída acima é esperada, não um resultado medido. Execute os comandos na sua máquina para validar o projeto.
+## Exercícios
 
-## 9. Deadlines, retries e status codes
-
-Uma chamada remota deve ter orçamento de tempo. Imagine um endpoint com deadline de 800 ms: se consumir 300 ms antes de chamar outro serviço, restam aproximadamente 500 ms para o restante, incluindo overhead. Propague o orçamento restante usando context.time_remaining() quando fizer chamadas downstream; observe cancelamento em operações longas. Não assuma que o cancelamento desfaz um commit já realizado.
-
-| Status | Significado neste contexto | Decisão |
-|---|---|---|
-| INVALID_ARGUMENT | Payload inválido | Corrigir entrada |
-| NOT_FOUND | Recurso ausente | Tratar ausência |
-| ALREADY_EXISTS | Chave vinculada a outros dados | Não repetir sem corrigir |
-| UNAVAILABLE | Dependência temporariamente indisponível | Retry limitado se seguro |
-| DEADLINE_EXCEEDED | Tempo expirou | Resultado da escrita pode ser desconhecido |
-| RESOURCE_EXHAUSTED | Limite atingido | Reduzir carga ou aguardar |
-| INTERNAL / UNKNOWN | Falha inesperada | Investigar logs e traces |
-
-Retries precisam de exponential backoff, jitter, limite de tentativas e deadline total. O gRPC suporta políticas de retry por service config; não habilite indiscriminadamente retries de operações mutáveis. A implementação do projeto protege CreateOrder por request_id, mas não simula a perda de resposta nem configura retry automático. Em produção, preserve a chave entre tentativas e valide o comportamento dos intermediários. Veja [Retry](https://grpc.io/docs/guides/retry/) e [Deadlines](https://grpc.io/docs/guides/deadlines/).
-
-## 10. Segurança, observabilidade e deploy
-
-O laboratório usa insecure_channel e add_insecure_port apenas em 127.0.0.1. Para tráfego real, use TLS com certificados verificados (ou mTLS para identidade entre serviços), credenciais apropriadas, autenticação e autorização por método, isolamento por tenant e limites de mensagem e concorrência. Não desabilite a verificação de certificado para contornar erros. Consulte [Authentication](https://grpc.io/docs/guides/auth/).
-
-Adicione interceptors para métricas e tracing. Registre método, status, latência e quantidade de mensagens; não registre payloads sensíveis ou request_id como label de alta cardinalidade. Monitore p95/p99, RPCs ativos, deadlines expirados, tamanho de mensagens, uso do pool, locks no banco e retries. Em Kubernetes, configure health checking, graceful shutdown e load balancing compatível com HTTP/2. Uma conexão persistente pode distribuir chamadas de forma diferente de requisições HTTP/1.1; avalie o comportamento do proxy e do resolver.
-
-gRPC não é a mesma coisa que Kafka: RPC normalmente conecta serviços durante a chamada; um broker persistente desacopla produtores e consumidores e permite replay. REST costuma ser conveniente para APIs públicas e browsers; gRPC-Web ou um gateway pode ser necessário para clients de navegador. Compare requisitos de streaming, interoperabilidade, caching, facilidade de debugging e contratos.
-
-## 11. Evolução do contrato e próximos exercícios
-
-Adicionar um campo com um novo número costuma ser uma alteração binária compatível, mas o código de negócio ainda deve lidar com defaults e ausência. Não mude o significado de um campo existente nem reutilize sua tag. Faça deploy gradual de server e clients, valide compatibilidade e preserve contratos antigos quando necessário.
-
-Exercícios:
-1. Adicione status ao pedido como enum, com valor zero UNSPECIFIED. Regenere os stubs; verifique o comportamento de clients antigos.
-2. Crie um método que demore 200 ms em um teste isolado e invoque-o com timeout de 50 ms. Confirme DEADLINE_EXCEEDED; verifique que cancelamento e rollback são problemas separados.
-3. Adicione tenant_id derivado de credenciais verificadas e mude a constraint para UNIQUE(tenant_id,request_id). Teste duas empresas usando a mesma chave.
-4. Implemente um export por cursor sem manter todas as linhas na memória. Teste o cancelamento do stream.
-5. Substitua Echo por eventos de pedido usando uma fonte persistente. Modele reconexão e replay; um stream aberto não é uma garantia de entrega durável.
-6. Implemente um client Java para o mesmo contrato usando o [tutorial oficial](https://grpc.io/docs/languages/java/basics/), compare tipos gerados e tratamento de status.
+- Reexecute o client com o mesmo request_id em processos separados e confirme que o pedido não duplica.
+- Provoque deadline em uma chamada lenta e observe DEADLINE_EXCEEDED.
+- Teste incompatibilidade de payload para a mesma chave.
+- Adicione TLS e autenticação, ou implemente um client Java com o mesmo contrato.
 
 ## Referências oficiais
 
