@@ -3,49 +3,14 @@ title: "Chat P2P: sockets TCP, protocolo de mensagens, NAT e WebRTC"
 description: "Crie uma conversa direta entre dois processos e entenda como levar o modelo para navegadores e redes diferentes."
 category: "Fundamentos"
 date: "2026-12-15"
-minutes: 6
+minutes: 14
 tags: ["P2P","TCP","Sockets","WebRTC","Redes","Sistemas Distribuídos","Python"]
 cover: "/images/fundamentos-06-chat-p2p-cover.svg"
 coverAlt: "TCP direto no laboratório e negociação WebRTC com signaling, ICE, STUN e TURN."
 foundationOrder: 6
 draft: false
-reviewed: true
+reviewed: false
 ---
-
-## Laboratório TCP P2P em dois containers
-
-> **Status da edição:** laboratório integrado novo, disponibilizado para estudo. A execução Docker end-to-end ainda não foi realizada; os outputs abaixo são esperados, não resultados medidos. Use somente em ambiente local.
-
-Instale [Docker Compose](https://docs.docker.com/compose/install/); apenas [Python sockets](https://docs.python.org/3/library/socket.html), struct e threading da biblioteca padrão. Dois peers executam o mesmo binário, mas em containers independentes com endereços próprios; cada processo mantém um listener e envia conexões ao outro. A rede Docker não simula NAT real, e este laboratório não implementa WebRTC/ICE/STUN/TURN. A diferença é fundamental: não há servidor intermediário de mensagens, mas este TCP direto exige conectividade.
-
-1. peer.py: framing com comprimento de quatro bytes em network byte order; recv_exact evita truncamento de mensagens; cada conexão recebe um ACK após validação.
-2. compose.yaml: alice e bob ficam aguardando; use docker compose exec para enviar mensagens a partir de cada container.
-```bash
-docker compose config
-docker compose up -d --build
-docker compose exec alice python peer.py send bob "ola Bob"
-docker compose exec bob python peer.py send alice "ola Alice"
-docker compose logs alice bob
-docker compose stop bob
-docker compose exec alice python peer.py send bob "falha esperada"
-docker compose start bob
-docker compose exec alice python peer.py send bob "reconectado"
-docker compose down
-```
-Esperado: ACK nas duas direções; logs do receptor mostram origem e mensagem; após parar bob, o envio termina com erro não zero e timeout limitado. Limites: sem TLS, autenticação, persistência, deduplicação ou entrega offline; a confirmação prova recebimento em memória, não durabilidade. Threads são limitadas pelo semáforo e cada socket tem timeout. Em Internet real, signaling e ICE negociam endereços; WebRTC DataChannel usa DTLS/SCTP e TURN pode retransmitir.
-
-
-### Código completo, arquivo por arquivo
-
-[Abra o projeto no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-06-chat-p2p). Na raiz do clone, execute `cd labs/fundamentos-06-chat-p2p` antes dos comandos acima.
-
-- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-06-chat-p2p/Dockerfile)
-- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-06-chat-p2p/compose.yaml)
-- [peer.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-06-chat-p2p/peer.py)
-
----
-
-## Fundamentos e exemplos complementares
 
 
 ## 1. O que significa peer-to-peer?
@@ -64,92 +29,6 @@ TCP fornece um fluxo de bytes ordenado e confiável enquanto a conexão estiver 
 
 UDP trabalha com datagramas e não oferece por si só as mesmas garantias de entrega ou ordem. Protocolos podem construir confiabilidade sobre UDP. WebRTC utiliza uma pilha própria para transporte de mídia e dados.
 
-## 3. Ambiente e instalação
-
-Instale [Python 3.11+](https://www.python.org/downloads/). Usaremos [socket](https://docs.python.org/3/library/socket.html), [struct](https://docs.python.org/3/library/struct.html), e argparse, todos módulos padrão. Não instale socket via pip. Não há dependências externas.
-
-Crie um arquivo peer.py. O laboratório utiliza apenas 127.0.0.1, sem expor portas à internet. Não transmite dados sensíveis: este exemplo TCP não inclui autenticação nem criptografia.
-
-## 4. Laboratório: chat com tamanho prefixado
-
-```python
-import socket, struct, argparse
-
-LIMIT=4096
-
-def receive_exact(sock,n):
-    parts=bytearray()
-    while len(parts)<n:
-        chunk=sock.recv(n-len(parts))
-        if not chunk:
-            raise EOFError("conexao encerrada")
-        parts.extend(chunk)
-    return bytes(parts)
-
-def send_message(sock,text):
-    payload=text.encode("utf-8")
-    if len(payload)>LIMIT:
-        raise ValueError("mensagem muito grande")
-    sock.sendall(struct.pack("!I",len(payload))+payload)
-
-def receive_message(sock):
-    n=struct.unpack("!I",receive_exact(sock,4))[0]
-    if n>LIMIT:
-        raise ValueError("tamanho invalido")
-    return receive_exact(sock,n).decode("utf-8")
-
-def conversation(sock,first):
-    sock.settimeout(120)
-    try:
-        while True:
-            if first:
-                text=input("voce: ")
-                send_message(sock,text)
-                if text=="/quit":
-                    break
-            else:
-                text=receive_message(sock)
-                print("peer:",text)
-                if text=="/quit":
-                    break
-            first=not first
-    except (EOFError,OSError,ValueError) as e:
-        print("conversa encerrada:",e)
-
-def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument("mode",choices=["listen","connect"])
-    args=parser.parse_args()
-    if args.mode=="listen":
-        with socket.socket() as listener:
-            listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-            listener.bind(("127.0.0.1",9090))
-            listener.listen(1)
-            print("aguardando peer em 127.0.0.1:9090")
-            conn,_=listener.accept()
-            with conn:
-                conversation(conn,False)
-    else:
-        with socket.create_connection(("127.0.0.1",9090),timeout=5) as conn:
-            conversation(conn,True)
-
-if __name__=="__main__":
-    main()
-```
-
-Abra dois terminais na pasta onde salvou peer.py:
-
-```bash
-# Terminal A
-python3 peer.py listen
-# Terminal B (execute depois de A estar aguardando)
-python3 peer.py connect
-```
-
-Windows: use py -3 no lugar de python3. No terminal B digite Olá; A imprime a mensagem e pode responder. Digite /quit quando for sua vez para encerrar. O chat alterna turnos propositalmente; não é full-duplex na interface. Para permitir digitação e recebimento simultâneos, use uma thread leitora ou I/O assíncrono, com coordenação de encerramento.
-
-O cabeçalho contém quatro bytes representando um inteiro sem sinal em ordem de rede. receive_exact reúne os bytes necessários, mesmo que cheguem fragmentados. A validação do tamanho ocorre antes de ler o corpo, evitando aceitar uma alocação arbitrariamente grande indicada pelo peer. Um protocolo de produção também trata timeouts, valida UTF-8, autentica mensagens e aplica limites de taxa.
-
 ## 5. Por que funciona localmente e pode falhar na internet?
 
 NAT traduz endereços e portas entre redes privadas e públicas. Firewalls e CGNAT podem impedir que uma conexão de entrada chegue ao dispositivo. Conhecer o endereço de outro peer nem sempre basta.
@@ -158,19 +37,171 @@ WebRTC resolve parte desse desafio usando ICE, que coleta e testa candidatos de 
 
 RTCDataChannel é a interface de dados dos navegadores e oferece transporte criptografado com DTLS. A criptografia do canal não prova sozinha que o outro peer é a pessoa esperada; vincule a sinalização a uma identidade autenticada. Para grupos grandes, uma malha completa exige até N(N-1)/2 conexões, tornando outras topologias mais atraentes.
 
-Para começar no navegador, não precisa instalar uma biblioteca JavaScript: use as APIs nativas e o guia [MDN — WebRTC data channels](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels). Para um ambiente de testes local com relay, veja [coturn](https://github.com/coturn/coturn); configure credenciais e limites antes de expor qualquer serviço.
+
+
+## Laboratório prático — dois peers TCP independentes
+
+> **Validação:** os arquivos abaixo são do projeto no GitHub; a execução Docker end-to-end ainda não foi realizada. Outputs esperados, não medidos.
+
+Alice e Bob são containers independentes, cada um com listener TCP na porta 9000. O comando send cria uma conexão real a partir do container de origem. O protocolo usa comprimento de quatro bytes em network byte order, payload JSON e ACK. Não há servidor central para encaminhar mensagens. A rede Docker fornece DNS e conectividade local; não implementa NAT traversal nem WebRTC.
+
+```text
+alice:9000 <--- conexão TCP direta ---> bob:9000
+  send -> frame JSON -> receive -> ACK
+  cada peer tem listener e cliente independentes
+```
+
+### Ambiente e instalação
+
+Instale [Docker](https://docs.docker.com/get-docker/), [Docker Compose v2](https://docs.docker.com/compose/install/) e [Git](https://git-scm.com/downloads). O Dockerfile fornece Python; socket, struct, threading e json fazem parte da biblioteca padrão, sem pip. Veja [socket](https://docs.python.org/3/library/socket.html), [struct](https://docs.python.org/3/library/struct.html) e [threading](https://docs.python.org/3/library/threading.html). [Projeto no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-06-chat-p2p).
+
+```bash
+git clone https://github.com/GrimaG/radar-tech-diario.git
+cd radar-tech-diario/labs/fundamentos-06-chat-p2p
+```
+
+### Infraestrutura
+
+Cada container executa seu próprio listener e possui endereço independente. Não há portas expostas ao host. O healthcheck tenta estabelecer uma conexão TCP, sem enviar um frame, por isso pode gerar uma mensagem de fechamento nos logs.
+
+### `compose.yaml`
+
+```yaml
+services:
+  alice:
+    build: .
+    command: ["listen","alice"]
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',9000),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  bob:
+    build: .
+    command: ["listen","bob"]
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',9000),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+```
+
+### `Dockerfile`
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+COPY peer.py .
+ENTRYPOINT ["python","peer.py"]
+```
+
+### Protocolo e implementação
+
+A função exact lê até completar o comprimento requerido, já que TCP não preserva fronteiras de mensagens. receive valida o tamanho máximo do frame (65536 bytes, incluindo o JSON) antes de ler seu corpo. O listener limita a 16 conexões simultâneas via semáforo; cada socket tem timeout. O mesmo arquivo é usado como binário por ambos os peers, mas os processos, sockets, memória e endereços são independentes. O comando send é outro processo dentro do container de origem.
+
+### `peer.py`
+
+```python
+import socket, struct, sys, threading, json, os
+MAX = 65536
+def exact(s,n):
+    parts=bytearray()
+    while len(parts)<n:
+        chunk=s.recv(n-len(parts))
+        if not chunk: raise EOFError("connection closed")
+        parts.extend(chunk)
+    return bytes(parts)
+def receive(s):
+    n=struct.unpack("!I",exact(s,4))[0]
+    if n>MAX: raise ValueError("frame too large")
+    return json.loads(exact(s,n))
+def send(s,obj):
+    b=json.dumps(obj).encode()
+    if len(b)>MAX: raise ValueError("frame too large")
+    s.sendall(struct.pack("!I",len(b))+b)
+def listen(name):
+    slots=threading.BoundedSemaphore(16)
+    def handle(conn):
+        try:
+            with conn:
+                conn.settimeout(5)
+                msg=receive(conn)
+                if not isinstance(msg,dict) or not isinstance(msg.get("text"),str):
+                    raise ValueError("invalid message")
+                print(f"{name} received {msg['text']!r} from {msg.get('from')!r}",flush=True)
+                send(conn,{"ack":True})
+        except (OSError,ValueError,EOFError) as e:
+            print(f"connection closed: {e}",flush=True)
+        finally:
+            slots.release()
+    with socket.create_server(("0.0.0.0",9000)) as server:
+        while True:
+            conn,_=server.accept()
+            # Limita conexões concorrentes e evita crescimento ilimitado de threads.
+            if slots.acquire(blocking=False):
+                threading.Thread(target=handle,args=(conn,),daemon=True).start()
+            else: conn.close()
+if __name__=="__main__":
+    if sys.argv[1]=="listen": listen(sys.argv[2])
+    else:
+        with socket.create_connection((sys.argv[2],9000),timeout=3) as s:
+            s.settimeout(5)
+            send(s,{"from":socket.gethostname(),"text":sys.argv[3]})
+            assert receive(s)=={"ack":True}
+            print("ACK")
+```
+
+### Execução em terminais separados
+
+Terminal A:
+
+```bash
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose logs -f alice bob
+```
+
+Terminal B, envie de Alice para Bob:
+
+```bash
+docker compose exec alice python peer.py send bob "ola Bob"
+```
+
+Terminal C, envie de Bob para Alice:
+
+```bash
+docker compose exec bob python peer.py send alice "ola Alice"
+```
+
+Cada comando deve imprimir ACK. Nos logs de Bob, a primeira mensagem aparece como recebida; nos logs de Alice, a segunda. O campo from é o hostname do container remetente, não necessariamente o nome amigável do peer. Os dois envios podem ocorrer simultaneamente, pois cada listener trabalha independentemente.
+
+### Falha parcial e recuperação
+
+```bash
+docker compose stop bob
+docker compose exec alice python peer.py send bob "falha esperada"
+docker compose start bob
+docker compose ps
+docker compose exec alice python peer.py send bob "reconectado"
+docker compose logs --tail=30 bob
+```
+
+Com Bob parado, a tentativa termina com erro de resolução/conexão ou timeout; após o restart e readiness, o envio deve retornar ACK. A aplicação não guarda mensagens para entrega posterior. Não confunda ACK em memória com confirmação durável.
+
+Finalize com `docker compose down`.
+
+### Trade-offs e extensões
+
+Este laboratório implementa TCP direto, não signaling, ICE, STUN, TURN ou WebRTC DataChannel. Não inclui TLS, autenticação, persistência, deduplicação ou entrega offline. O próximo passo seria separar o protocolo em módulo compartilhado e os entrypoints de listener/client, adicionar IDs de mensagem e testes de fragmentação e falhas, depois construir um laboratório WebRTC distinto quando o objeto de estudo for NAT traversal.
 
 ## Exercícios
 
-1. Teste uma mensagem de exatamente 4096 bytes e outra acima do limite.
-2. Use socket.socketpair em um teste local para enviar cabeçalho e corpo em fragmentos e confirmar receive_exact.
-3. Implemente recebimento simultâneo usando uma thread e defina um protocolo de encerramento.
-4. Desenhe sinalização WebRTC entre dois navegadores, distinguindo o servidor de sinalização, STUN e TURN.
-5. Defina como os peers autenticam identidades e como protegem mensagens armazenadas.
-
-## Nota de validação
-
-Framing de mensagem fragmentada e rejeição de tamanho acima do limite verificados em teste local com socketpair; a conversa interativa e WebRTC não foram executados. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
+- Envie mensagens nas duas direções ao mesmo tempo e compare os logs.
+- Teste frames truncados e frames acima de 65536 bytes.
+- Teste contenção com mais de 16 conexões simultâneas.
+- Desenhe uma extensão WebRTC com signaling, STUN e TURN, distinguindo o caminho dos dados.
 
 ## Referências
 
