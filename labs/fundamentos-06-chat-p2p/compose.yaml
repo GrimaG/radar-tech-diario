@@ -1,0 +1,17 @@
+services:
+  alice:
+    build: .
+    command: ["listen","alice"]
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',9000),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  bob:
+    build: .
+    command: ["listen","bob"]
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',9000),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10

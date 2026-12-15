@@ -12,6 +12,45 @@ draft: false
 reviewed: true
 ---
 
+## Laboratório integrado com containers independentes
+
+> **Status da edição:** laboratório integrado novo, disponibilizado para estudo. A execução Docker end-to-end ainda não foi realizada; os outputs abaixo são esperados, não resultados medidos. Use somente em ambiente local.
+
+Instale [Docker Compose](https://docs.docker.com/compose/install/). [gRPC Python](https://grpc.io/docs/languages/python/quickstart/), [Protocol Buffers](https://protobuf.dev/). O Dockerfile instala grpcio e grpcio-tools e gera os stubs a partir do orders.proto. Server usa volume persistente; client é processo independente e usa DNS do Compose. O bind é 0.0.0.0 somente dentro do container. Sem TLS neste laboratório local.
+
+1. orders.proto define os quatro tipos de RPC.
+2. server.py implementa idempotência transacional e limites de streaming.
+3. client.py usa stub gerado e deadline por RPC. test_orders.py inicia server isolado para casos de teste.
+```bash
+docker compose config
+docker compose up -d --build server
+docker compose ps
+docker compose run --rm client
+docker compose logs server
+docker compose run --rm tests
+docker compose restart server
+docker compose run --rm client
+```
+Esperado: same id: True, quote: 3500, echo: one, echo: two, NOT_FOUND. Os testes não substituem o smoke entre containers. Inspecione o código do server e veja os limites de mensagem, threads e deadline. SQLite serializa writes no volume local; não compartilhe seu arquivo entre hosts, nem trate isso como HA. Produção requer banco externo, TLS, auth, métricas, tracing e testes de carga. `docker compose down -v` apaga o volume.
+
+
+### Código completo, arquivo por arquivo
+
+[Abra o projeto no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-07-grpc). Na raiz do clone, execute `cd labs/fundamentos-07-grpc` antes dos comandos acima.
+
+- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/Dockerfile)
+- [requirements.txt](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/requirements.txt)
+- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/compose.yaml)
+- [orders.proto](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/orders.proto)
+- [server.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/server.py)
+- [client.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/client.py)
+- [test_orders.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-07-grpc/test_orders.py)
+
+---
+
+## Fundamentos e exemplos complementares
+
+
 ## 1. Por que gRPC?
 
 Imagine um checkout que consulta estoque, cria pedidos e calcula preços em serviços separados. Em REST, normalmente você envia JSON para um recurso HTTP e interpreta a resposta. Em gRPC, o contrato descreve métodos e mensagens, e ferramentas geram tipos e stubs (objetos que encapsulam a chamada remota) para o client e o server. A chamada parece local no código, mas continua sujeita a falhas de rede, deadlines, concorrência e perda de respostas.

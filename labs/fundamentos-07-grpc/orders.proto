@@ -1,0 +1,26 @@
+syntax = "proto3";
+package orders.v1;
+
+service OrderService {
+  rpc CreateOrder(CreateOrderRequest) returns (Order);
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  rpc ListOrders(ListOrdersRequest) returns (stream Order);
+  rpc Quote(stream QuoteItem) returns (QuoteResponse);
+  rpc Echo(stream EchoMessage) returns (stream EchoMessage);
+}
+
+message CreateOrderRequest {
+  string request_id = 1;
+  string sku = 2;
+  int32 quantity = 3;
+}
+message Order {
+  string id = 1;
+  string sku = 2;
+  int32 quantity = 3;
+}
+message GetOrderRequest { string id = 1; }
+message ListOrdersRequest { uint32 limit = 1; }
+message QuoteItem { int32 quantity = 1; int64 unit_price_cents = 2; }
+message QuoteResponse { int64 total_cents = 1; }
+message EchoMessage { string text = 1; }
