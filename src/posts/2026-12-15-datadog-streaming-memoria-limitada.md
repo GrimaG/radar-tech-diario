@@ -67,6 +67,15 @@ O último ID confirmado é o cursor. O índice da chave primária permite ao ban
 
 Atenção: a paginação por cursor não cria automaticamente um snapshot consistente. Se os dados forem alterados durante o scan, registros antigos podem mudar depois de serem lidos. Para auditorias que exigem uma visão temporal coerente, considere isolamento de snapshot, uma geração imutável de inventário ou uma estratégia incremental baseada em versões. O laboratório usa dados fixos.
 
+## Ambiente e instalação
+
+Antes de começar, veja [Concorrência](/radar-tech-diario/artigos/fundamentos-01-concorrencia/), [ACID](/radar-tech-diario/artigos/fundamentos-02-acid/) e [Eventos na Netflix](/radar-tech-diario/artigos/fundamentos-05-netflix-eventos/).
+
+- Runtime: Python 3.11 ou superior — [download e instruções oficiais](https://www.python.org/downloads/).
+- Bibliotecas: [sqlite3](https://docs.python.org/3/library/sqlite3.html), [tracemalloc](https://docs.python.org/3/library/tracemalloc.html), [contextlib](https://docs.python.org/3/library/contextlib.html). São módulos da biblioteca padrão: não execute pip install.
+- Verifique a instalação: python3 --version no macOS/Linux ou py -3 --version no Windows; valide SQLite com python3 -c "import sqlite3; print(sqlite3.sqlite_version)" (substitua python3 por py -3 no Windows).
+- Execute os exemplos em uma pasta de teste, usando python3 NOME.py ou py -3 NOME.py, conforme seu sistema. Se o comando não existir, confira a instalação e o PATH. Não é necessário criar conta na AWS ou Datadog.
+
 ## 5. Laboratório reproduzível
 
 Crie um diretório vazio e salve o código abaixo como lab.py. Não é necessário instalar bibliotecas. O banco é criado em memória para simplificar o exercício; em produção o inventário pode ocupar disco ou estar em outro serviço.

@@ -49,6 +49,15 @@ Durante uma recuperação, o mesmo evento pode voltar a ser processado. Exactly-
 
 Pense em enviar um e-mail. Se o provedor aceita a mensagem, mas o processo cai antes de receber a confirmação, repetir a chamada pode enviar duas mensagens. Um checkpoint interno não elimina essa incerteza. A solução depende do destino, por exemplo uma chave idempotente reconhecida por ele ou uma outbox acompanhada de deduplicação. Não prometa exactly-once para uma operação externa arbitrária.
 
+## Ambiente e instalação
+
+Antes de começar, veja [ACID](/radar-tech-diario/artigos/fundamentos-02-acid/), [Idempotência](/radar-tech-diario/artigos/fundamentos-03-idempotencia/) e [Sistemas distribuídos](/radar-tech-diario/artigos/fundamentos-04-sistemas-distribuidos/).
+
+- Runtime: Python 3.11 ou superior — [download e instruções oficiais](https://www.python.org/downloads/).
+- Bibliotecas: [sqlite3](https://docs.python.org/3/library/sqlite3.html), [contextlib](https://docs.python.org/3/library/contextlib.html), [concurrent.futures](https://docs.python.org/3/library/concurrent.futures.html), [tempfile](https://docs.python.org/3/library/tempfile.html), [pathlib](https://docs.python.org/3/library/pathlib.html). São módulos da biblioteca padrão: não execute pip install.
+- Verifique a instalação: python3 --version no macOS/Linux ou py -3 --version no Windows; valide SQLite com python3 -c "import sqlite3; print(sqlite3.sqlite_version)" (substitua python3 por py -3 no Windows).
+- Execute os exemplos em uma pasta de teste, usando python3 NOME.py ou py -3 NOME.py, conforme seu sistema. Se o comando não existir, confira a instalação e o PATH. Não é necessário criar conta na AWS ou Datadog.
+
 ## 4. Laboratório: recuperação após uma falha
 
 Crie um diretório local e salve o código a seguir como replay.py. Ele modela um único consumidor, uma partição, offsets sequenciais e efeitos em uma mesma base transacional. Não implementa o mecanismo distribuído do Flink; demonstra o princípio de atomicidade entre registro do evento, efeito e progresso.
