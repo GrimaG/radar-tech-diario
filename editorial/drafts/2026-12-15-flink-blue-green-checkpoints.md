@@ -1,0 +1,180 @@
+---
+title: "Apache Flink: como reduzir o downtime sem perder estado durante um deploy"
+description: "Entenda checkpoints, savepoints, replay e exactly-once com um laboratório transacional de recuperação."
+category: "Infraestrutura"
+date: "2026-12-15"
+minutes: 13
+tags: ["AWS","Apache Flink","Streaming","Sistemas Distribuídos","Python","SQL","Idempotência","Cloud"]
+cover: "/images/2026-12-15-flink-blue-green-checkpoints-cover.svg"
+coverAlt: "Transição blue-green com estado persistido e retomada do consumo"
+draft: true
+---
+
+## A notícia
+
+Em 14 de dezembro de 2026, a [AWS anunciou](https://aws.amazon.com/about-aws/whats-new/2026/12/managed-flink-reduces-downtime/) uma melhoria no serviço gerenciado de Apache Flink para aplicações que executam a versão 2.2 ou superior: operações de manutenção, atualização e escala passam a usar uma estratégia de transição blue-green. Segundo a AWS, a indisponibilidade é pelo menos 70% menor em relação ao Flink de código aberto, nas condições da comparação do fornecedor. A AWS não publicou nesse comunicado uma distribuição de tempos absolutos ou um benchmark reproduzível. A [cobertura externa de 15 de dezembro](https://letsdatascience.com/news/amazon-managed-service-for-apache-flink-cuts-update-downtime-8f1c00ab) observa essa limitação.
+
+A aula separa três coisas que parecem iguais, mas não são: disponibilidade, consistência do estado e entrega de resultados. O objetivo é compreender como recuperar um processamento depois de uma interrupção, como controlar duplicatas e por que um deploy de streaming exige mais cuidado que o de uma API sem estado. Usaremos Python 3.11+ e SQLite para demonstrar os princípios sem criar recursos AWS. Não é um tutorial de implantação do serviço da AWS.
+
+## 1. Por que um serviço de streaming precisa de estado?
+
+Uma aplicação stateless calcula uma resposta usando os dados da requisição e dependências externas. Um processador de eventos pode precisar lembrar tudo que aconteceu até certo ponto: saldo acumulado, janela de métricas, eventos já vistos ou contadores por cliente.
+
+Imagine eventos de crédito em centavos:
+
+| Offset | Valor | Total correto após o evento |
+|---|---:|---:|
+| 0 | 100 | 100 |
+| 1 | 50 | 150 |
+| 2 | 25 | 175 |
+
+Offset é uma posição em um log ordenado. Em sistemas reais como Kafka, offsets pertencem a uma partição; não existe necessariamente uma ordem total entre todas as partições. Para retomar corretamente, precisamos de duas informações coerentes: a posição de leitura e o estado produzido por essa posição.
+
+Se salvarmos o total 150 mas guardarmos o próximo offset como 1, a retomada poderá somar novamente 50. Se salvarmos o próximo offset 2 mas o total ainda for 100, perdemos a contribuição de 50. A consistência exige tratar ambos como partes da mesma decisão.
+
+## 2. Checkpoints, savepoints e recuperação
+
+Um checkpoint é um ponto de recuperação consistente do processamento. O Flink coordena snapshots entre fontes e operadores; em caso de falha, pode restaurar o estado e retomar a entrada a partir da posição associada. Um savepoint é uma imagem de estado acionada para fins operacionais, como migrações ou atualizações. A documentação do [Apache Flink](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/) explica a relação entre estado, particionamento e recuperação.
+
+Um snapshot consistente distribuído é mais sofisticado do que copiar um arquivo. Se há dois fluxos de entrada, ambos precisam ser associados a uma fronteira lógica de recuperação. Barreiras de checkpoint percorrem o grafo de operadores, permitindo coordenar os estados dos diferentes participantes. O mecanismo exato depende da configuração, inclusive do uso de checkpoints alinhados ou não alinhados.
+
+![Esquema original da preparação do job verde e transferência do estado a partir de uma fronteira consistente](/radar-tech-diario/images/2026-12-15-flink-blue-green-checkpoints-flow.svg)
+
+O que a estratégia blue-green procura reduzir é o tempo em que o processamento para. Enquanto o job antigo ainda trabalha, a infraestrutura do novo é preparada. Só depois ocorre a transição necessária para transferir a execução. O novo job não deve publicar efeitos concorrentes do mesmo fluxo sem coordenação. A AWS informa que preserva a semântica de processamento durante a transição; o comunicado não descreve todos os mecanismos internos.
+
+## 3. Exactly-once não significa executar apenas uma vez
+
+Durante uma recuperação, o mesmo evento pode voltar a ser processado. Exactly-once descreve o efeito observável ou o estado consistente sob condições específicas. A [documentação de tolerância a falhas do Flink](https://nightlies.apache.org/flink/flink-docs-stable/docs/learn-flink/fault_tolerance/) diferencia o estado interno do resultado ponta a ponta: a fonte precisa permitir replay e o destino precisa oferecer uma semântica transacional ou idempotente compatível.
+
+Pense em enviar um e-mail. Se o provedor aceita a mensagem, mas o processo cai antes de receber a confirmação, repetir a chamada pode enviar duas mensagens. Um checkpoint interno não elimina essa incerteza. A solução depende do destino, por exemplo uma chave idempotente reconhecida por ele ou uma outbox acompanhada de deduplicação. Não prometa exactly-once para uma operação externa arbitrária.
+
+## 4. Laboratório: recuperação após uma falha
+
+Crie um diretório local e salve o código a seguir como replay.py. Ele modela um único consumidor, uma partição, offsets sequenciais e efeitos em uma mesma base transacional. Não implementa o mecanismo distribuído do Flink; demonstra o princípio de atomicidade entre registro do evento, efeito e progresso.
+
+```bash
+mkdir replay-lab
+cd replay-lab
+python --version
+# Salve o código abaixo em replay.py
+python replay.py
+```
+
+```python
+import sqlite3
+from contextlib import closing
+
+def apply(db, offset, amount, crash=False):
+    with db:
+        cur = db.execute(
+            'INSERT OR IGNORE INTO processed VALUES (?,?)',
+            (offset,amount))
+        if cur.rowcount:
+            db.execute(
+                'UPDATE balance SET total=total+?',
+                (amount,))
+        if crash:
+            raise RuntimeError('simulated crash before commit')
+        db.execute(
+            'UPDATE progress SET next_offset=max(next_offset,?)',
+            (offset+1,))
+
+with closing(sqlite3.connect(':memory:')) as db:
+    db.executescript(
+        'CREATE TABLE processed('
+        'offset INTEGER PRIMARY KEY, amount INTEGER NOT NULL);'
+        'CREATE TABLE balance(total INTEGER);'
+        'INSERT INTO balance VALUES(0);'
+        'CREATE TABLE progress(next_offset INTEGER);'
+        'INSERT INTO progress VALUES(0);')
+    apply(db,0,100)
+    try:
+        apply(db,1,50,True)
+    except RuntimeError:
+        pass
+    assert db.execute(
+        'SELECT total FROM balance').fetchone()[0] == 100
+    assert db.execute(
+        'SELECT next_offset FROM progress').fetchone()[0] == 1
+
+    apply(db,1,50)
+    apply(db,1,50)
+    apply(db,2,25)
+    assert db.execute(
+        'SELECT total FROM balance').fetchone()[0] == 175
+    assert db.execute(
+        'SELECT next_offset FROM progress').fetchone()[0] == 3
+    print('total=175, next_offset=3')
+```
+
+### Passo 1 — Processar o primeiro evento
+
+A tabela processed registra a identidade do evento. A transação insere o offset zero, soma 100 ao total e atualiza o próximo offset para 1. Se as três instruções tiverem sucesso, a transação é confirmada.
+
+### Passo 2 — Simular falha antes do commit
+
+No segundo evento, a aplicação chega a atualizar o total, mas lança uma exceção antes de concluir a transação. O gerenciador de contexto do SQLite realiza rollback. As assertions verificam que o total continua 100 e o próximo offset continua 1. A falha não é um desligamento real de máquina: o laboratório simula a fronteira transacional de forma determinística.
+
+### Passo 3 — Repetir a entrega
+
+Ao reprocessar o offset 1, a primeira tentativa válida grava 50. A segunda encontra a chave primária existente e não modifica o saldo. O evento de offset 2 completa o total 175. A saída esperada é:
+
+```text
+total=175, next_offset=3
+```
+
+O banco em memória não sobrevive ao encerramento do processo. Para experimentar uma reinicialização real, substitua a conexão por um arquivo SQLite, execute a criação de esquema uma única vez e divida o programa em etapas que abrem e fecham a conexão. Depois teste a interrupção de um processo separado antes e depois do commit.
+
+## 5. Como evitar que dois workers publiquem ao mesmo tempo?
+
+O laboratório pressupõe processamento ordenado e um único consumidor. Em um sistema com vários workers, guardar apenas max(next_offset, offset+1) pode ignorar lacunas: se o offset 2 for confirmado antes do 1, o cursor pode avançar demais. Para cada partição, coordene a propriedade do consumidor e avance somente a fronteira contígua confirmada.
+
+Uma técnica de proteção contra um consumidor antigo que ainda escreve é o fencing token, um número de geração monotonicamente crescente. O destino deve validar o token na mesma transação da alteração. Por exemplo, em pseudocódigo:
+
+```text
+BEGIN
+  bloquear a linha de propriedade da partição
+  validar token do worker == geração atual
+  se token for antigo: ROLLBACK
+  confirmar efeito idempotente do evento
+  avançar apenas o offset contíguo
+COMMIT
+```
+
+A troca de proprietário também precisa bloquear ou atualizar atomicamente a mesma linha. Um lock em memória não é suficiente para processos distribuídos. Uma simples lease temporal sem fencing pode permitir efeitos tardios se um worker parar durante uma pausa longa e voltar depois que outro assumiu. O token precisa ser reconhecido pelo destino; não funciona se a escrita acontecer em um serviço que o ignora.
+
+## 6. Calculando o efeito do downtime
+
+Considere uma entrada de 2 mil eventos por segundo e uma pausa hipotética de 60 segundos. A fila cresce 120 mil eventos. Se a pausa cair para 18 segundos, a fila adicional será de 36 mil eventos. Isso ilustra matematicamente uma redução de 70%, não reproduz o benchmark da AWS.
+
+Depois da retomada, se a aplicação consegue processar 3 mil eventos por segundo enquanto continuam chegando 2 mil, a capacidade líquida de drenagem é mil eventos por segundo. O backlog de 36 mil levaria aproximadamente 36 segundos para ser recuperado, se as taxas permanecerem constantes. Se a capacidade de consumo não superar a taxa de entrada, a fila não se recupera.
+
+Por isso, meça não apenas o intervalo sem processamento, mas também o tempo até normalizar o atraso, as taxas de consumo, a quantidade de estado restaurado e os efeitos duplicados observados no destino.
+
+## 7. Checklist para um deploy real
+
+Antes de atualizar um job, verifique compatibilidade de serialização, identidades estáveis dos operadores e compatibilidade das fontes e sinks. Confirme a retenção do log: se os eventos necessários ao replay já expiraram, o checkpoint não conseguirá reconstruir o processamento. Prepare um ambiente de teste com tráfego sintético, injete falhas e compare a saída com um conjunto de resultados esperado.
+
+Um rollback não é apenas implantar a versão antiga. Se o novo código modificou o esquema do estado de forma incompatível, a versão antiga talvez não consiga lê-lo. Se já houve efeitos externos, voltar o cursor pode causar duplicações. Planeje migrações de estado, compatibilidade e compensação antes de fazer a troca.
+
+Estude métricas de lag, tempo e tamanho de checkpoints, falhas consecutivas de checkpoint, throughput após a retomada e contadores de deduplicação. Proteja o armazenamento de snapshots, aplique criptografia e controle de acesso, e não registre payloads sensíveis indiscriminadamente.
+
+## Exercícios
+
+1. Troque o banco em memória por um arquivo e crie dois comandos separados: processar e retomar. Teste fechar e reabrir o banco.
+2. Remova a chave primária de processed e observe o efeito de repetir uma entrega. O total deve divergir do esperado; explique a perda de idempotência.
+3. Processe offsets fora de ordem e demonstre por que max sozinho não define progresso contíguo. Proponha uma tabela de pendências ou processamento serial por partição.
+4. Modele um destino HTTP que retorna timeout após aceitar uma chamada. Descreva como usar uma chave idempotente e reconciliar o estado.
+5. Compare os custos de manter infraestrutura verde pré-preparada com o custo operacional de uma interrupção. Não assuma que uma redução de downtime implica redução de preço.
+
+Pistas: no primeiro exercício, a criação do esquema deve ser separada da retomada. No terceiro, nunca avance o cursor para além de um offset faltante. No quarto, uma chave local não impede duplicação no servidor se ele não implementar deduplicação.
+
+## Referências
+
+- [AWS — anúncio de 14/12/2026](https://aws.amazon.com/about-aws/whats-new/2026/12/managed-flink-reduces-downtime/)
+- [Let's Data Science — cobertura de 15/12/2026](https://letsdatascience.com/news/amazon-managed-service-for-apache-flink-cuts-update-downtime-8f1c00ab)
+- [Apache Flink — Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/)
+- [Apache Flink — Fault Tolerance](https://nightlies.apache.org/flink/flink-docs-stable/docs/learn-flink/fault_tolerance/)
+- [Apache Flink — Savepoints](https://nightlies.apache.org/flink/flink-docs-stable/docs/ops/state/savepoints/)
+
+Os esquemas são originais, conceituais e não representam detalhes internos não divulgados do serviço gerenciado.
