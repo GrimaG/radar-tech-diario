@@ -5,6 +5,8 @@ category: "Segurança"
 date: "2026-12-15"
 minutes: 7
 tags: [WAF, HTTP, OWASP, Nginx, Apache, segurança]
+cover: "/images/waf-cover.svg"
+coverAlt: "Fluxo de tráfego HTTP passando por proxy, WAF e aplicação"
 draft: false
 ---
 
@@ -85,4 +87,4 @@ Estude HTTP framing, normalização de entradas, complexidade de expressões reg
 - [CyberStack: cobertura do aviso crítico no módulo Apache](https://cyberstack.org/n/modsecurity-2-9-16-fixes-critical-mod-security2-redirect-macro-flaw-20261214)
 - [OWASP Core Rule Set: documentação](https://coreruleset.org/docs/)
 
-Artigo de estudo elaborado com assistência de IA. Consulte os boletins e a documentação da distribuição para decidir sobre atualizações.
+Consulte os boletins e a documentação da distribuição para decidir sobre atualizações.

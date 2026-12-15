@@ -3,8 +3,10 @@ title: "FinOps para agentes de IA: como medir custo por execução com Bedrock e
 description: "Aprenda a controlar custos de agentes autônomos, correlacionar spans, limitar ferramentas e medir resultados reais."
 category: "Inteligência Artificial"
 date: "2026-12-15"
-minutes: 8
-tags: [AWS, Bedrock, AgentCore, FinOps, observabilidade, agentes]
+minutes: 17
+tags: [AWS, Bedrock, AgentCore, FinOps, observabilidade, agentes, atomicidade, Python, SQLite, idempotência]
+cover: "/images/finops-cover.svg"
+coverAlt: "Agente de IA, telemetria, orçamento e custo por resultado"
 draft: false
 ---
 
@@ -92,6 +94,112 @@ print(budget.spent)  # 145 milésimos
 
 Em produção, a reserva precisa ser atômica para impedir que chamadas concorrentes excedam o limite. Preveja custos de entrada, saída, ferramentas e retries; use limites de tokens e de etapas. Se uma operação já foi enviada a um provedor, um cancelamento local não garante a ausência de cobrança. Reconcile posteriormente o valor real.
 
+## Laboratório: construindo uma reserva realmente atômica
+
+### Passo 1 — Entenda a condição de corrida
+
+Suponha saldo de 100 e dois workers que desejam reservar 80 cada. Ambos leem 100 antes de qualquer escrita. Se ambos aprovarem a chamada e sobrescreverem o saldo com 20, o banco aparenta ter saldo positivo, embora 160 já tenham sido comprometidos. Esse erro é uma atualização perdida. Uma simples checagem em Python não protege processos diferentes.
+
+![Diagrama comparando a condição de corrida com uma transação serializada](/radar-tech-diario/images/finops-atomicidade.svg)
+
+### Passo 2 — Defina o contrato e as invariantes
+
+Use inteiros em milésimos de dólar. Para cada operação, gere uma chave estável antes da reserva. O saldo disponível mais as reservas ainda abertas mais os valores liquidados deve ser igual ao orçamento inicial. Nenhuma reserva pode tornar o saldo negativo. Uma repetição da mesma chave não deve descontar ou devolver dinheiro duas vezes. A chamada externa ocorre **depois** do commit; a reserva por si só não garante exatamente uma chamada externa.
+
+### Passo 3 — Implemente e execute
+
+Pré-requisito: Python 3.11 ou 3.12, sem dependências adicionais. Crie um arquivo `budget.py` e cole o código abaixo. Execute `python budget.py`. O laboratório usa SQLite local, que serializa escritores com `BEGIN IMMEDIATE`, e cada worker abre sua própria conexão.
+
+```python
+import sqlite3
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
+from pathlib import Path
+
+
+def reserve(path, op, maximum):
+    if maximum <= 0:
+        raise ValueError('maximum deve ser positivo')
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        old = db.execute('SELECT maximum FROM reservations WHERE id=?', (op,)).fetchone()
+        if old is not None:
+            if old[0] != maximum:
+                raise ValueError('chave reutilizada com outro valor')
+            return 'existing'
+        changed = db.execute('UPDATE budget SET available=available-? WHERE id=1 AND available>=?', (maximum, maximum)).rowcount
+        if changed != 1:
+            return 'denied'
+        db.execute('INSERT INTO reservations VALUES (?, ?, NULL)', (op, maximum))
+        return 'reserved'
+
+
+def settle(path, op, actual):
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT maximum, actual FROM reservations WHERE id=?', (op,)).fetchone()
+        if row is None:
+            raise KeyError(op)
+        maximum, previous = row
+        if not 0 <= actual <= maximum:
+            raise ValueError('custo fora da reserva')
+        if previous is not None:
+            if previous != actual:
+                raise ValueError('liquidação divergente')
+            return 'existing'
+        db.execute('UPDATE reservations SET actual=? WHERE id=?', (actual, op))
+        db.execute('UPDATE budget SET available=available+? WHERE id=1', (maximum-actual,))
+        return 'settled'
+
+
+with TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / 'budget.db')
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript('''CREATE TABLE budget(id INTEGER PRIMARY KEY, available INTEGER NOT NULL CHECK(available>=0));
+        INSERT INTO budget VALUES(1, 200);
+        CREATE TABLE reservations(id TEXT PRIMARY KEY, maximum INTEGER NOT NULL CHECK(maximum>0), actual INTEGER CHECK(actual BETWEEN 0 AND maximum));''')
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(lambda i: reserve(path, f'op-{i}', 80), range(10)))
+    assert results.count('reserved') == 2
+    assert results.count('denied') == 8
+    winner = f'op-{results.index("reserved")}'
+    assert reserve(path, winner, 80) == 'existing'
+    assert settle(path, winner, 55) == 'settled'
+    assert settle(path, winner, 55) == 'existing'
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('SELECT available FROM budget WHERE id=1').fetchone()[0] == 65
+    print('2 reservas, 8 recusas, saldo final 65; retries idempotentes')
+```
+
+Saída obtida no teste local:
+
+```text
+2 reservas, 8 recusas, saldo final 65; retries idempotentes
+```
+
+### Passo 4 — Entenda por que funciona
+
+1. `BEGIN IMMEDIATE` adquire a transação de escrita antes da leitura da reserva existente. Outro escritor precisa aguardar ou recebe erro de ocupação.
+2. O UPDATE condicional testa e desconta o saldo no próprio banco. Se nenhuma linha for alterada, a reserva é recusada.
+3. O INSERT registra a chave única dentro da mesma transação. Se falhar, o gerenciador de contexto desfaz a alteração do saldo. Ao sair normalmente, confirma a transação.
+4. A liquidação registra o custo real e devolve apenas a diferença. Uma repetição com o mesmo valor não devolve dinheiro novamente. Uma repetição divergente é erro.
+5. Dez workers disputam 200 unidades: só dois conseguem reservar 80. Sobram 40. Liquidar uma reserva de 80 com custo 55 devolve 25, resultando em 65.
+
+### Passo 5 — Leve o desenho para produção
+
+Em vários pods, um lock Python protege apenas um processo. SQLite neste laboratório usa um único arquivo local; não é a recomendação para um cluster distribuído. Em PostgreSQL, use uma transação por operação, um UPDATE condicional na linha de orçamento e uma tabela de reservas com chave única. Coordene a verificação da chave e a escrita com bloqueio de linha (SELECT FOR UPDATE) ou inserção idempotente; em conflitos, faça rollback e releia o registro. Não mantenha transações abertas durante uma chamada ao modelo.
+
+Se o worker cair depois da reserva e antes de chamar o provedor, a reserva fica pendente. Se cair depois de enviar a chamada, o custo pode ser desconhecido. Mantenha estados RESERVED, SUBMITTED e SETTLED, com identificador de operação do provedor quando existir. Use reconciliação periódica e não libere automaticamente valores de uma chamada cujo resultado é desconhecido. A idempotência do banco não implica idempotência do provedor.
+
+Se o custo real ultrapassar o limite estimado, registre e reconcilie o excedente como incidente financeiro; este laboratório rejeita essa situação deliberadamente. Em produção, aplique limites de tokens e ferramentas e uma política explícita de sobrecusto. Trate timeouts de lock como falhas transitórias com retries limitados e jitter, sempre usando a mesma chave.
+
+### Passo 6 — Amplie os testes
+
+Repita o teste com saldo 79 e uma reserva de 80 (deve recusar); provoque uma exceção entre o UPDATE e o INSERT e verifique rollback; tente liquidar a mesma operação com valores diferentes; simule queda antes e depois da chamada externa. Os testes adicionais são exercícios propostos, não resultados executados.
+
+Fontes técnicas do laboratório: [transações SQLite](https://www.sqlite.org/lang_transaction.html), [isolamento SQLite](https://www.sqlite.org/isolation.html) e [sqlite3 no Python](https://docs.python.org/3.12/library/sqlite3.html).
+
 ## Governança além de custos
 
 Um agente pode ler informações e alterar sistemas. Limitar seu orçamento não impede uma ação indevida. É necessário separar a política financeira da autorização de ferramentas.
@@ -116,4 +224,4 @@ Estude OpenTelemetry, tracing distribuído, controle de concorrência, IAM, idem
 - [Forrester: análise independente de custos, 10 de dezembro de 2026](https://www.forrester.com/blogs/aws-reinvent-2026-taming-the-cost-of-agentic-ai/)
 - [OpenTelemetry: conceitos de traces](https://opentelemetry.io/docs/concepts/signals/traces/)
 
-Artigo de estudo elaborado com assistência de IA. Os valores e o exemplo Python são ilustrativos; valide disponibilidade e preços antes de implementar serviços.
+Os valores e o exemplo Python são ilustrativos; valide disponibilidade e preços antes de implementar serviços.

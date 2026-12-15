@@ -1,4 +1,5 @@
 # Radar Tech Diário
-Blog Astro em https://grimag.github.io/radar-tech-diario/. Node 22: npm install; npm run build. Em Settings → Pages, selecione GitHub Actions.
-## Publicação editorial
-Um arquivo src/posts/YYYY-MM-DD-slug.md por artigo, frontmatter YAML com title, description, category, date (ISO entre aspas), minutes, tags (lista) e draft: false. Use Markdown, referências diretas, exemplos e exercícios. Não inclua HTML ativo ou segredos. Verifique duplicatas e o deploy. Favoritos e leitura são locais. AdSense não está ativo.
+Blog Astro em https://grimag.github.io/radar-tech-diario/. Node 22: npm install; npm run build. GitHub Pages usa GitHub Actions.
+## Fluxo editorial
+A pesquisa cria rascunhos fora de src/posts, em editorial/drafts/SLUG.md, e imagens em editorial/drafts/assets. O revisor independente verifica e corrige antes de publicar. Apenas ele deve criar novos artigos em src/posts e imagens em public/images.
+Frontmatter: title, description, category, date (ISO entre aspas), minutes, tags (lista), cover ("/images/SLUG-cover.svg"), coverAlt, draft (false quando publicado), reviewed (true após revisão). Diagramas no corpo usam /radar-tech-diario/images/NOME.svg; capa é prefixada pelo base do Astro. SVGs estáticos originais, acessíveis, sem recursos externos. Não inclua HTML ativo nem segredos. Verifique duplicatas, links e deploy. Favoritos e leitura são locais. AdSense não está ativo.
