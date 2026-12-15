@@ -9,6 +9,7 @@ cover: "/images/fundamentos-03-idempotencia-cover.svg"
 coverAlt: "Requisição + chave; Reserva transacional; Efeito confirmado; Retry retorna resultado"
 foundationOrder: 3
 draft: false
+reviewed: true
 ---
 
 ## 1. Por que a mesma operação pode chegar duas vezes?
@@ -43,7 +44,7 @@ from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 
 def create_order(path, tenant, key, amount):
-    if not key or amount <= 0:
+    if not tenant or not key or amount <= 0:
         raise ValueError("pedido invalido")
     payload = json.dumps({"amount":amount}, sort_keys=True)
     fingerprint = hashlib.sha256(payload.encode()).hexdigest()
@@ -77,7 +78,7 @@ with TemporaryDirectory() as tmp:
         db.executescript("""
         CREATE TABLE orders(id INTEGER PRIMARY KEY,
           tenant TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0));
-        CREATE TABLE requests(tenant TEXT, key TEXT, hash TEXT NOT NULL,
+        CREATE TABLE requests(tenant TEXT NOT NULL, key TEXT NOT NULL, hash TEXT NOT NULL,
           response TEXT NOT NULL, PRIMARY KEY(tenant,key));
         """)
     with ThreadPoolExecutor(2) as pool:
@@ -121,6 +122,10 @@ A retenção da chave precisa cobrir a janela em que retries e replays são perm
 2. Injete uma exceção entre INSERT de orders e INSERT de requests. Confirme que ambas as tabelas voltam ao estado anterior.
 3. Construa uma API HTTP que leia Idempotency-Key, associe ao usuário autenticado e retorne conflito para payload diferente.
 4. Modele estados PENDING, SUCCEEDED e UNKNOWN para uma cobrança externa e desenhe a reconciliação.
+
+## Nota de validação
+
+Criação concorrente com a mesma chave e rejeição de payload conflitante reproduzidas em um teste local equivalente. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
 
 ## Referências
 

@@ -9,6 +9,7 @@ cover: "/images/fundamentos-05-netflix-eventos-cover.svg"
 coverAlt: "Eventos do aplicativo; Log Kafka; Processadores Flink; Projeções e armazenamento"
 foundationOrder: 5
 draft: false
+reviewed: true
 ---
 
 ## 1. Por que a Netflix usa eventos?
@@ -25,7 +26,7 @@ O [artigo Data Mesh de agosto de 2022](https://netflixtechblog.com/data-mesh-a-d
 
 Um **evento** descreve algo ocorrido, por exemplo VideoStarted. Um comando solicita uma ação, por exemplo StartVideo. Um log de eventos preserva registros por um período de retenção e permite leitura independente por consumidores.
 
-Kafka organiza registros em tópicos e partições. Um produtor pode escolher uma chave para manter eventos de uma entidade na mesma partição. A ordem é garantida dentro de uma partição, não entre todas. Consumidores de um mesmo grupo compartilham partições; grupos diferentes podem ler o mesmo tópico independentemente. Cada consumidor mantém posições de progresso chamadas offsets.
+Kafka organiza registros em tópicos e partições. Um produtor pode escolher uma chave para manter eventos de uma entidade na mesma partição. A ordem é garantida dentro de uma partição, não entre todas. Consumidores de um mesmo grupo compartilham partições; grupos diferentes podem ler o mesmo tópico independentemente. O progresso de leitura é representado por offsets por partição; em um consumer group, offsets confirmados são associados ao grupo.
 
 Flink processa fluxos continuamente e pode manter estado, como contadores por usuário ou janelas de tempo. Event time é o instante representado pelo evento; processing time é o instante em que o processamento acontece. Dados podem chegar atrasados; watermarks ajudam a representar o progresso temporal estimado, mas exigem políticas explícitas para dados tardios.
 
@@ -113,6 +114,10 @@ Arquitetura orientada a eventos não implica necessariamente event sourcing. Eve
 - Compare publicação direta no broker com transactional outbox.
 - Desenhe uma estratégia para alterar o esquema sem interromper consumidores antigos.
 
+## Nota de validação
+
+Deduplicação e replay da projeção reproduzidos em teste local equivalente; Kafka e Flink reais não foram executados. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
+
 ## Referências
 
 - [Netflix — RDG: ingestão e processamento](https://netflixtechblog.com/how-and-why-netflix-built-a-real-time-distributed-graph-part-1-ingesting-and-processing-data-80113e124acc)
@@ -121,6 +126,6 @@ Arquitetura orientada a eventos não implica necessariamente event sourcing. Eve
 - [Apache Kafka — documentação](https://kafka.apache.org/documentation/)
 - [Apache Flink — processamento stateful](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/)
 
-O esquema é uma simplificação educacional original inspirada nas arquiteturas documentadas, não um diagrama oficial da Netflix.
+O diagrama é uma reconstrução conceitual original da seção Ingestion and Processing e Processing Data with Apache Flink do [Netflix TechBlog (RDG, Part 1)](https://netflixtechblog.com/how-and-why-netflix-built-a-real-time-distributed-graph-part-1-ingesting-and-processing-data-80113e124acc). Ele representa os componentes e relações descritos no texto, não uma cópia da figura oficial.
 
 Continue com o [estudo sobre Flink e checkpoints](/radar-tech-diario/artigos/2026-12-15-flink-blue-green-checkpoints/).

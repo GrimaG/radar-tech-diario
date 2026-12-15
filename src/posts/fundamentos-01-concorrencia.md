@@ -9,6 +9,7 @@ cover: "/images/fundamentos-01-concorrencia-cover.svg"
 coverAlt: "Duas threads; Leitura compartilhada; Atualização perdida; Lock protege a operação"
 foundationOrder: 1
 draft: false
+reviewed: true
 ---
 
 ## O problema que vamos resolver
@@ -131,6 +132,10 @@ O GIL de builds tradicionais do CPython não é um contrato que protege invarian
 4. Compare mutex, semáforo e fila: qual protege um único recurso, qual limita a concorrência e qual permite desacoplar produtor e consumidor?
 
 Pista: o invariante é estoque inicial = estoque restante + vendas confirmadas. Escreva esse invariante como teste, inclusive em situações de falha.
+
+## Nota de validação
+
+Corrida pelo último ingresso e correção com lock reproduzidas em um teste local equivalente. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
 
 ## Referências
 

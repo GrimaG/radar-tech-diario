@@ -9,6 +9,7 @@ cover: "/images/fundamentos-04-sistemas-distribuidos-cover.svg"
 coverAlt: "Cliente; Rede falha parcialmente; Serviço e réplicas; Retry com orçamento"
 foundationOrder: 4
 draft: false
+reviewed: true
 ---
 
 ## 1. Por que distribuir?
@@ -121,6 +122,10 @@ Em produção, propague correlation IDs e traces entre serviços. Meça latênci
 2. Troque o status por 400. Confirme que a chamada não é repetida.
 3. Desenhe uma topologia com três réplicas e uma partição que isola o líder.
 4. Modele um POST cujo servidor confirma a escrita e perde a resposta. Explique por que retry simples não é suficiente.
+
+## Nota de validação
+
+GET local com duas respostas 503 e uma 200 reproduzido em teste equivalente. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
 
 ## Referências
 

@@ -9,6 +9,7 @@ cover: "/images/fundamentos-02-acid-cover.svg"
 coverAlt: "Débito; Crédito; Commit ou rollback; Estado consistente"
 foundationOrder: 2
 draft: false
+reviewed: true
 ---
 
 ## O problema
@@ -124,6 +125,10 @@ Durabilidade também não substitui backups. Configure backups, restauração te
 - Tente creditar uma conta inexistente. O débito deve ser revertido.
 - Execute transferências concorrentes de 800 centavos a partir de um saldo de 1000: apenas uma pode ocorrer.
 - Crie um registro de outbox na mesma transação e simule falha antes da publicação.
+
+## Nota de validação
+
+Rollback por falha simulada e por destino inexistente, além do commit, reproduzidos localmente em um teste equivalente. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
 
 ## Referências
 

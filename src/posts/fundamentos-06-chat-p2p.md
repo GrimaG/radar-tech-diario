@@ -9,6 +9,7 @@ cover: "/images/fundamentos-06-chat-p2p-cover.svg"
 coverAlt: "Peer A; Conexão TCP direta; Peer B; NAT pode exigir relay"
 foundationOrder: 6
 draft: false
+reviewed: true
 ---
 
 ## 1. O que significa peer-to-peer?
@@ -27,7 +28,7 @@ UDP trabalha com datagramas e não oferece por si só as mesmas garantias de ent
 
 ## 3. Ambiente e instalação
 
-Instale [Python 3.11+](https://www.python.org/downloads/). Usaremos [socket](https://docs.python.org/3/library/socket.html), [struct](https://docs.python.org/3/library/struct.html), threading e argparse, todos módulos padrão. Não instale socket via pip. Não há dependências externas.
+Instale [Python 3.11+](https://www.python.org/downloads/). Usaremos [socket](https://docs.python.org/3/library/socket.html), [struct](https://docs.python.org/3/library/struct.html), e argparse, todos módulos padrão. Não instale socket via pip. Não há dependências externas.
 
 Crie um arquivo peer.py. O laboratório utiliza apenas 127.0.0.1, sem expor portas à internet. Não transmite dados sensíveis: este exemplo TCP não inclui autenticação nem criptografia.
 
@@ -128,6 +129,10 @@ Para começar no navegador, não precisa instalar uma biblioteca JavaScript: use
 3. Implemente recebimento simultâneo usando uma thread e defina um protocolo de encerramento.
 4. Desenhe sinalização WebRTC entre dois navegadores, distinguindo o servidor de sinalização, STUN e TURN.
 5. Defina como os peers autenticam identidades e como protegem mensagens armazenadas.
+
+## Nota de validação
+
+Framing de mensagem fragmentada e rejeição de tamanho acima do limite verificados em teste local com socketpair; a conversa interativa e WebRTC não foram executados. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
 
 ## Referências
 
