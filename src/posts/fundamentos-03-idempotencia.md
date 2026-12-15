@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 6
 tags: ["Idempotência","HTTP","APIs","SQL","ACID","Concorrência","Sistemas Distribuídos"]
 cover: "/images/fundamentos-03-idempotencia-cover.svg"
-coverAlt: "Requisição + chave; Reserva transacional; Efeito confirmado; Retry retorna resultado"
+coverAlt: "Requisição original e retry com a mesma chave, efeito e resposta persistidos atomicamente."
 foundationOrder: 3
 draft: false
 reviewed: true
@@ -18,7 +18,9 @@ Um cliente solicita a criação de um pedido. O servidor confirma a operação, 
 
 Uma operação idempotente possui o mesmo efeito pretendido quando repetida com a mesma identidade e parâmetros. A resposta pode variar: DELETE de um recurso pode retornar sucesso na primeira chamada e 404 na segunda, sem alterar o efeito final. A [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) define a semântica de métodos HTTP; PUT e DELETE são idempotentes por definição, ao contrário de POST em geral. Um POST pode ser projetado para deduplicar uma operação com uma chave de idempotência.
 
-![Fluxo de uma requisição original e de uma tentativa repetida](/radar-tech-diario/images/fundamentos-03-idempotencia-flow.svg)
+![Requisição original e retry com a mesma chave, efeito e resposta persistidos atomicamente.](/radar-tech-diario/images/fundamentos-03-idempotencia-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/). Não é uma figura oficial.*
 
 ## 2. Ambiente e instalação
 

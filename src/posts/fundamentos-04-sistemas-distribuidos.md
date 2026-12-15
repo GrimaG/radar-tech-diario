@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 6
 tags: ["Sistemas Distribuídos","CAP","Resiliência","Idempotência","Cloud","Arquitetura","Python"]
 cover: "/images/fundamentos-04-sistemas-distribuidos-cover.svg"
-coverAlt: "Cliente; Rede falha parcialmente; Serviço e réplicas; Retry com orçamento"
+coverAlt: "Client, load balancer, serviços, partial failure e distinção entre replicação e particionamento."
 foundationOrder: 4
 draft: false
 reviewed: true
@@ -18,7 +18,9 @@ Um sistema distribuído possui componentes que executam em processos ou máquina
 
 Uma chamada local geralmente retorna um valor ou lança uma exceção. Em uma chamada remota, o cliente pode receber timeout mesmo se o servidor concluiu a operação. Esse é o problema das falhas parciais: um componente continua funcionando enquanto outro não consegue comunicar-se com ele.
 
-![Cliente, serviço e falhas transitórias de rede](/radar-tech-diario/images/fundamentos-04-sistemas-distribuidos-flow.svg)
+![Client, load balancer, serviços, partial failure e distinção entre replicação e particionamento.](/radar-tech-diario/images/fundamentos-04-sistemas-distribuidos-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/). Não é uma figura oficial.*
 
 ## 2. Replicação e particionamento
 

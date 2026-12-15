@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 6
 tags: ["P2P","TCP","Sockets","WebRTC","Redes","Sistemas Distribuídos","Python"]
 cover: "/images/fundamentos-06-chat-p2p-cover.svg"
-coverAlt: "Peer A; Conexão TCP direta; Peer B; NAT pode exigir relay"
+coverAlt: "TCP direto no laboratório e negociação WebRTC com signaling, ICE, STUN e TURN."
 foundationOrder: 6
 draft: false
 reviewed: true
@@ -18,7 +18,9 @@ Em um chat centralizado, os clientes enviam mensagens a um servidor que as encam
 
 Vamos começar com dois processos na mesma máquina. O objetivo é entender como a conexão transporta bytes, como delimitar mensagens e por que o modelo precisa de mecanismos adicionais quando atravessa a internet.
 
-![Dois peers trocam mensagens diretamente, com possíveis intermediários para estabelecer a conexão](/radar-tech-diario/images/fundamentos-06-chat-p2p-flow.svg)
+![TCP direto no laboratório e negociação WebRTC com signaling, ICE, STUN e TURN.](/radar-tech-diario/images/fundamentos-06-chat-p2p-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels). Não é uma figura oficial.*
 
 ## 2. TCP, UDP e enquadramento
 

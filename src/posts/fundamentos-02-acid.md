@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 6
 tags: ["ACID","SQL","SQLite","PostgreSQL","Atomicidade","Concorrência","Bancos de Dados"]
 cover: "/images/fundamentos-02-acid-cover.svg"
-coverAlt: "Débito; Crédito; Commit ou rollback; Estado consistente"
+coverAlt: "Transferência de 100, com commit, rollback e os quatro princípios ACID."
 foundationOrder: 2
 draft: false
 reviewed: true
@@ -26,7 +26,9 @@ Em uma transferência bancária, debitar uma conta sem creditar a outra é uma f
 
 **Durabilidade:** após confirmação, as alterações devem sobreviver às falhas cobertas pela configuração do banco. Isso depende também de armazenamento, política de sincronização e tipo de falha; não é uma promessa contra perda de todo o datacenter.
 
-![Transferência com débito e crédito na mesma transação](/radar-tech-diario/images/fundamentos-02-acid-flow.svg)
+![Transferência de 100, com commit, rollback e os quatro princípios ACID.](/radar-tech-diario/images/fundamentos-02-acid-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://www.sqlite.org/atomiccommit.html). Não é uma figura oficial.*
 
 ## 2. Ambiente e instalação
 

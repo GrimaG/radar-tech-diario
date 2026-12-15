@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 22
 tags: ["gRPC","Protocol Buffers","HTTP/2","Python","Microserviços","Streaming","APIs","Idempotência","Sistemas Distribuídos"]
 cover: "/images/fundamentos-07-grpc-cover.svg"
-coverAlt: "Client e server gRPC conectados por HTTP/2, com contrato Protobuf e persistência transacional"
+coverAlt: "Contrato proto, código gerado, client stub, server e persistência."
 foundationOrder: 7
 draft: false
 reviewed: true
@@ -20,7 +20,9 @@ RPC significa Remote Procedure Call. gRPC é um framework de RPC que normalmente
 
 Ao final, você terá um serviço de pedidos acessível por cinco métodos, com os quatro estilos de RPC, persistência local, deduplicação de criação e testes reais de integração através do transporte gRPC. Pré-requisitos recomendados: [concorrência](/radar-tech-diario/artigos/fundamentos-01-concorrencia/), [ACID](/radar-tech-diario/artigos/fundamentos-02-acid/) e [idempotência](/radar-tech-diario/artigos/fundamentos-03-idempotencia/).
 
-![Fluxo original do contrato até o banco](/radar-tech-diario/images/fundamentos-07-grpc-flow.svg)
+![Contrato proto, código gerado, client stub, server e persistência.](/radar-tech-diario/images/fundamentos-07-grpc-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://grpc.io/docs/what-is-grpc/core-concepts/). Não é uma figura oficial.*
 
 ## 2. Como funciona por dentro
 

@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 6
 tags: ["Concorrência","Python","Atomicidade","Threads","Sistemas Distribuídos","Engenharia de Software"]
 cover: "/images/fundamentos-01-concorrencia-cover.svg"
-coverAlt: "Duas threads; Leitura compartilhada; Atualização perdida; Lock protege a operação"
+coverAlt: "Comparação entre atualização perdida e região crítica protegida por lock."
 foundationOrder: 1
 draft: false
 reviewed: true
@@ -26,7 +26,9 @@ Concorrência é organizar tarefas cujos períodos de execução se sobrepõem. 
 
 Uma thread compartilha a memória do processo com outras threads. Processos normalmente possuem espaços de memória separados. Corrotinas, por sua vez, são tarefas que podem ceder a execução em pontos de suspensão. Nenhuma dessas abstrações elimina a necessidade de proteger estado compartilhado.
 
-![Diagrama das duas threads e da proteção com mutex](/radar-tech-diario/images/fundamentos-01-concorrencia-flow.svg)
+![Comparação entre atualização perdida e região crítica protegida por lock.](/radar-tech-diario/images/fundamentos-01-concorrencia-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://docs.python.org/3/library/threading.html). Não é uma figura oficial.*
 
 ### A corrida pelo último ingresso
 

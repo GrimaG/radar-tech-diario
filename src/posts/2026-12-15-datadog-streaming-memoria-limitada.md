@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 13
 tags: ["Datadog","Streaming","gRPC","SQL","Python","Performance","Segurança"]
 cover: "/images/2026-12-15-datadog-streaming-memoria-limitada-cover.svg"
-coverAlt: "Fluxo de endpoints em lotes, classificação e persistência incremental"
+coverAlt: "Processamento em duas fases, fail sets limitados e emissão de PASS apenas com escopo e evidência suficientes."
 draft: false
 reviewed: true
 ---
@@ -41,7 +41,9 @@ Uma aproximação para o consumo de memória de aplicação é:
 
 B é o máximo de elementos por lote, S é o tamanho de cada elemento, Q é a quantidade máxima de mensagens em espera, P é o tamanho de cada mensagem e M_estado representa estruturas auxiliares. Se cada termo é limitado independentemente de N, o pico de memória pode deixar de crescer linearmente com o catálogo. Isso não elimina o custo de percorrer N registros, nem o armazenamento dos resultados.
 
-![Diagrama original: a fonte produz páginas, o classificador decide e o destino confirma cada lote](/radar-tech-diario/images/2026-12-15-datadog-streaming-memoria-limitada-flow.svg)
+![Processamento em duas fases, fail sets limitados e emissão de PASS apenas com escopo e evidência suficientes.](/radar-tech-diario/images/2026-12-15-datadog-streaming-memoria-limitada-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://www.datadoghq.com/blog/engineering/scaling-api-security-findings-with-streaming-and-bounded-memory/). Não é uma figura oficial.*
 
 A arquitetura deve estabelecer limites em todas as fronteiras: consulta ao banco, serialização, fila intermediária, concorrência e persistência. Se o banco fica lento, o produtor deve esperar ou reduzir sua velocidade, em vez de acumular trabalho indefinidamente. Essa propriedade é chamada de backpressure.
 

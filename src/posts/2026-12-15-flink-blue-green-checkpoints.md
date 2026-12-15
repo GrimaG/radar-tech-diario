@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 18
 tags: ["AWS","Apache Flink","Streaming","Sistemas Distribuídos","Python","SQL","Idempotência","Cloud"]
 cover: "/images/2026-12-15-flink-blue-green-checkpoints-cover.svg"
-coverAlt: "Transição blue-green com estado persistido e retomada do consumo"
+coverAlt: "Preparação paralela, parada coordenada, transferência de estado e retomada com a mesma semântica de processamento."
 draft: false
 reviewed: true
 ---
@@ -39,7 +39,9 @@ Um checkpoint é um ponto de recuperação consistente do processamento. O Flink
 
 Um snapshot consistente distribuído é mais sofisticado do que copiar um arquivo. Se há dois fluxos de entrada, ambos precisam ser associados a uma fronteira lógica de recuperação. Barreiras de checkpoint percorrem o grafo de operadores, permitindo coordenar os estados dos diferentes participantes. O mecanismo exato depende da configuração, inclusive do uso de checkpoints alinhados ou não alinhados.
 
-![Esquema original da preparação do job verde e transferência do estado a partir de uma fronteira consistente](/radar-tech-diario/images/2026-12-15-flink-blue-green-checkpoints-flow.svg)
+![Preparação paralela, parada coordenada, transferência de estado e retomada com a mesma semântica de processamento.](/radar-tech-diario/images/2026-12-15-flink-blue-green-checkpoints-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://aws.amazon.com/about-aws/whats-new/2026/12/managed-flink-reduces-downtime/). Não é uma figura oficial.*
 
 O que a estratégia blue-green procura reduzir é o tempo em que o processamento para. Enquanto o job antigo ainda trabalha, a infraestrutura do novo é preparada. Só depois ocorre a transição necessária para transferir a execução. O novo job não deve publicar efeitos concorrentes do mesmo fluxo sem coordenação. A AWS informa que preserva a semântica de processamento durante a transição; o comunicado não descreve todos os mecanismos internos.
 

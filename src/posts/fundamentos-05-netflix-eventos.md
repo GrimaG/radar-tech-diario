@@ -6,7 +6,7 @@ date: "2026-12-15"
 minutes: 7
 tags: ["Netflix","Kafka","Apache Flink","Streaming","Eventos","Sistemas Distribuídos","Idempotência"]
 cover: "/images/fundamentos-05-netflix-eventos-cover.svg"
-coverAlt: "Eventos do aplicativo; Log Kafka; Processadores Flink; Projeções e armazenamento"
+coverAlt: "Reconstrução do RDG descrito pela Netflix: API Gateway, Kafka, Flink e Data Mesh."
 foundationOrder: 5
 draft: false
 reviewed: true
@@ -20,7 +20,9 @@ No [artigo sobre Real-Time Distributed Graph (RDG)](https://netflixtechblog.com/
 
 O [artigo Data Mesh de agosto de 2022](https://netflixtechblog.com/data-mesh-a-data-movement-and-processing-platform-netflix-1288bcab2873) explica uma plataforma que conecta processadores por tópicos Kafka e utiliza esquemas Avro. Keystone foi uma geração anterior de infraestrutura de processamento. O termo Data Mesh aqui identifica um produto interno, não implica que todo conceito organizacional de data mesh seja utilizado da mesma maneira.
 
-![Diagrama conceitual original do pipeline de eventos, inspirado nos artigos técnicos da Netflix](/radar-tech-diario/images/fundamentos-05-netflix-eventos-flow.svg)
+![Reconstrução do RDG descrito pela Netflix: API Gateway, Kafka, Flink e Data Mesh.](/radar-tech-diario/images/fundamentos-05-netflix-eventos-flow.svg)
+
+*Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://netflixtechblog.com/how-and-why-netflix-built-a-real-time-distributed-graph-part-1-ingesting-and-processing-data-80113e124acc). Não é uma figura oficial.*
 
 ## 2. Conceitos fundamentais
 
