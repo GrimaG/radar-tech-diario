@@ -12,6 +12,120 @@ draft: false
 reviewed: true
 ---
 
+## Laboratório integrado avançado
+
+> **Validação:** projeto novo, execução Docker end-to-end ainda pendente. Os outputs são esperados, não resultados medidos. Ambiente local, sem credenciais reais.
+
+Instale [Docker Compose](https://docs.docker.com/compose/install/). Python usa apenas biblioteca padrão: [HTTP](https://docs.python.org/3/library/http.server.html), [urllib](https://docs.python.org/3/library/urllib.request.html). [Nginx upstream](https://nginx.org/en/docs/http/ngx_http_upstream_module.html).
+
+Dois backends independentes servem catálogo, Nginx distribui HTTP, client.py usa retry budget, jitter e circuit breaker local. O gateway não faz retry oculto. service.py devolve o nome do nó para observar a distribuição. compose.yaml sobe as duas instâncias e o gateway. client.py abre circuito após duas falhas lógicas e tenta recuperar após cooldown.
+```bash
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose run --rm client
+docker compose logs worker1 worker2 gateway
+```
+Em outro terminal, durante a execução do client:
+```bash
+docker compose stop worker1
+docker compose stop worker2
+docker compose start worker1 worker2
+```
+Esperado: sucessos, 502/timeout, retry, falha rápida quando circuito aberto, recuperação quando um nó volta. O breaker tem estado por processo: não reinicie o client para demonstrar half-open. Nginx pode marcar um upstream indisponível por alguns segundos; se container mudar de IP, reinicie gateway para resolver novamente seu DNS. Só GET é repetido. Deadline limita orçamento de chamadas e sleeps, mas timeouts de socket não garantem deadline absoluto em todas as fases (DNS e leitura progressiva); em produção use client com cancelamento integral. Dois workers stateless não provam CAP ou consenso; este projeto ensina falha parcial e resiliência. Adicione observabilidade, bulkheads e banco replicado em exercícios posteriores.
+```bash
+docker compose down
+```
+
+
+[Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-04-sistemas-distribuidos); execute `cd labs/fundamentos-04-sistemas-distribuidos` na raiz do clone.
+
+### Docker Compose
+
+```yaml
+services:
+  worker1:
+    build: .
+    command: ["python","service.py"]
+    environment: {NODE: worker1}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  worker2:
+    build: .
+    command: ["python","service.py"]
+    environment: {NODE: worker2}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  gateway:
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on:
+      worker1: {condition: service_healthy}
+      worker2: {condition: service_healthy}
+  client:
+    build: .
+    command: ["python","client.py"]
+    profiles: ["tools"]
+```
+
+### Implementação central
+
+```python
+import json,random,time,urllib.request,urllib.error
+class Circuit:
+    def __init__(self):
+        self.failures=0
+        self.until=0
+    def fetch(self):
+        if time.monotonic()<self.until:
+            raise RuntimeError("circuit open")
+        deadline=time.monotonic()+2.5
+        # O orçamento inclui todos os retries; somente GET seguro.
+        for attempt in range(3):
+            remaining=deadline-time.monotonic()
+            if remaining<=0: break
+            try:
+                with urllib.request.urlopen("http://gateway/catalog/book",timeout=min(1.1,remaining)) as r:
+                    data=json.load(r)
+                    assert data["sku"]=="book" and data["price_cents"]==1200
+                    self.failures=0
+                    self.until=0
+                    return data
+            except urllib.error.HTTPError as e:
+                if e.code not in (502,503,504): raise
+                print("retry",attempt,e.code)
+            except OSError as e: print("network",e)
+            time.sleep(random.uniform(0,min(.15*2**attempt,max(0,deadline-time.monotonic()))))
+        self.failures+=1
+        if self.failures>=2: self.until=time.monotonic()+3
+        raise RuntimeError("retry budget exhausted")
+c=Circuit()
+for i in range(40):
+    try: print(i,c.fetch())
+    except RuntimeError as e: print(i,e)
+    time.sleep(.5)
+```
+
+### Arquivos do projeto
+
+- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-04-sistemas-distribuidos/Dockerfile)
+- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-04-sistemas-distribuidos/compose.yaml)
+- [nginx.conf](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-04-sistemas-distribuidos/nginx.conf)
+- [service.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-04-sistemas-distribuidos/service.py)
+- [client.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-04-sistemas-distribuidos/client.py)
+
+---
+
+## Contexto e exemplos complementares
+
+
 ## 1. Por que distribuir?
 
 Um sistema distribuído possui componentes que executam em processos ou máquinas diferentes e cooperam por troca de mensagens. Separar serviços permite escalar partes de forma independente e isolar algumas falhas, mas introduz latência, redes instáveis e estados que não são observados simultaneamente.

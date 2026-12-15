@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: lab, POSTGRES_PASSWORD: local-only, POSTGRES_DB: lab}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  source:
+    build: .
+    command: ["python","source.py"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  processor:
+    build: .
+    command: ["python","processor.py"]
+    environment: {RUN_ID: demo, PAGE_SIZE: "500"}
+    profiles: ["tools"]
+    depends_on:
+      db: {condition: service_healthy}
+      source: {condition: service_healthy}
+volumes:
+  db-data:

@@ -11,6 +11,155 @@ draft: false
 reviewed: true
 ---
 
+## Laboratório integrado avançado
+
+> **Validação:** projeto novo, execução Docker end-to-end ainda pendente. Os outputs são esperados, não resultados medidos. Ambiente local, sem credenciais reais.
+
+[Docker Compose](https://docs.docker.com/compose/install/); [Flink Docker](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/deployment/resource-providers/standalone/docker/), [SQL Client](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/table/sqlclient/), [connector 3.3.0-1.20](https://central.sonatype.com/artifact/org.apache.flink/flink-sql-connector-kafka/3.3.0-1.20), [savepoints](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/state/savepoints/). Flink 1.20.1 e Kafka 3.9.1 fixados para demonstrar recuperação, não replicar blue-green gerenciado da AWS Flink 2.2.
+
+1. Dockerfile instala Kafka SQL connector em todos os nós. Compose sobe Kafka KRaft, provisiona topics, JobManager e TaskManager. /state é compartilhado por volume.
+2. job.sql define fonte replayable, agregação com estado por profile e sink upsert Kafka transacional. O checkpoint confirma estado e transações; consumer usa read_committed. Não execute dois jobs simultaneamente com mesmo transactional prefix.
+```bash
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose logs jobmanager taskmanager
+docker compose exec jobmanager /opt/flink/bin/sql-client.sh -f /opt/lab/job.sql
+docker compose exec jobmanager /opt/flink/bin/flink list -r
+```
+Aguarde dois slots no Dashboard http://localhost:8081. Em outro terminal Linux/macOS/WSL:
+```bash
+printf '%s\n' '{"profile":"alice","seconds":10}' '{"profile":"alice","seconds":20}' '{"profile":"bob","seconds":7}' | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic playback.v1
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic totals.v1 --from-beginning --consumer-property isolation.level=read_committed --property print.key=true --timeout-ms 20000
+```
+Esperado: changelog com último total alice=30, bob=7. Updates intermediários podem existir. Aguarde checkpoint concluído no Dashboard e pare/reinicie TaskManager:
+```bash
+docker compose stop taskmanager
+docker compose start taskmanager
+docker compose logs -f jobmanager taskmanager
+```
+Esperado: job retorna a RUNNING. Envie alice=5 e confirme total 35, não 65. Se falhar, consulte logs e checkpoint.
+3. Upgrade planejado: use ID real, pare com savepoint e copie o caminho retornado.
+```bash
+docker compose exec jobmanager /opt/flink/bin/flink stop --savepointPath file:///state/savepoints JOB_ID
+```
+Copie restore.sql.example para restore.sql e substitua o placeholder pelo caminho completo. Execute `docker compose exec jobmanager /opt/flink/bin/sql-client.sh -f /opt/lab/restore.sql`. Envie outro alice=5; esperado total 40. O plano deve ser compatível com o savepoint. Este projeto tem downtime de parada, não prova zero downtime ou HA de JobManager. Timeout Kafka de 120 s precisa exceder checkpoint + recovery, dimensione para produção. Não há métricas medidas. `docker compose down -v` destrói os dados.
+
+
+[Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/2026-12-15-flink-blue-green-checkpoints); execute `cd labs/2026-12-15-flink-blue-green-checkpoints` na raiz do clone.
+
+### Docker Compose
+
+```yaml
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    volumes: [kafka-data:/tmp/kraft-combined-logs]
+    healthcheck:
+      test: ["CMD-SHELL","/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  topics:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash","-ec"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic playback.v1 --partitions 2 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic totals.v1 --partitions 2 --replication-factor 1 --config cleanup.policy=compact
+  jobmanager:
+    build: .
+    command: jobmanager
+    ports: ["127.0.0.1:8081:8081"]
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 2
+        jobmanager.memory.process.size: 1600m
+        taskmanager.memory.process.size: 1728m
+        execution.checkpointing.interval: 5s
+        execution.checkpointing.dir: file:///state/checkpoints
+        execution.checkpointing.savepoint-dir: file:///state/savepoints
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 3s
+    volumes: ["state:/state","./:/opt/lab:ro"]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+  taskmanager:
+    build: .
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 2
+        jobmanager.memory.process.size: 1600m
+        taskmanager.memory.process.size: 1728m
+        execution.checkpointing.interval: 5s
+        execution.checkpointing.dir: file:///state/checkpoints
+        execution.checkpointing.savepoint-dir: file:///state/savepoints
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 3s
+    volumes: ["state:/state"]
+    depends_on: [jobmanager]
+volumes:
+  kafka-data:
+  state:
+```
+
+### Implementação central
+
+```sql
+SET 'execution.attached' = 'false';
+SET 'parallelism.default' = '2';
+SET 'execution.checkpointing.interval' = '5s';
+SET 'execution.checkpointing.mode' = 'EXACTLY_ONCE';
+CREATE TABLE playback (profile STRING, seconds BIGINT) WITH (
+ 'connector'='kafka','topic'='playback.v1',
+ 'properties.bootstrap.servers'='kafka:9092','properties.group.id'='playback-flink-v1',
+ 'scan.startup.mode'='earliest-offset','format'='json'
+);
+CREATE TABLE totals (profile STRING,total_seconds BIGINT,PRIMARY KEY(profile) NOT ENFORCED) WITH (
+ 'connector'='upsert-kafka','topic'='totals.v1',
+ 'properties.bootstrap.servers'='kafka:9092','key.format'='json','value.format'='json',
+ 'sink.delivery-guarantee'='exactly-once','sink.transactional-id-prefix'='playback-totals-v1',
+ 'properties.transaction.timeout.ms'='120000'
+);
+INSERT INTO totals SELECT profile,SUM(seconds) FROM playback GROUP BY profile;
+```
+
+### Arquivos do projeto
+
+- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-flink-blue-green-checkpoints/Dockerfile)
+- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-flink-blue-green-checkpoints/compose.yaml)
+- [job.sql](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-flink-blue-green-checkpoints/job.sql)
+- [restore.sql.example](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-flink-blue-green-checkpoints/restore.sql.example)
+
+---
+
+## Contexto e exemplos complementares
+
+
 ## A notícia
 
 Em 14 de dezembro de 2026, a [AWS anunciou](https://aws.amazon.com/about-aws/whats-new/2026/12/managed-flink-reduces-downtime/) uma melhoria no serviço gerenciado de Apache Flink para aplicações que executam a versão 2.2 ou superior: operações de manutenção, atualização e escala passam a usar uma estratégia de transição blue-green. Segundo a AWS, a indisponibilidade é pelo menos 70% menor em relação ao Flink de código aberto, nas condições da comparação do fornecedor. A AWS não publicou nesse comunicado uma distribuição de tempos absolutos ou um benchmark reproduzível. A [cobertura externa de 15 de dezembro](https://letsdatascience.com/news/amazon-managed-service-for-apache-flink-cuts-update-downtime-8f1c00ab) observa essa limitação.

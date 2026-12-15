@@ -1,0 +1,6 @@
+syntax = "proto3";
+package scan;
+service Scanner { rpc Read (Request) returns (stream Page); }
+message Request { int64 cursor=1; uint32 page_size=2; }
+message Endpoint { int64 id=1; string evidence=2; }
+message Page { repeated Endpoint endpoints=1; int64 next_cursor=2; }

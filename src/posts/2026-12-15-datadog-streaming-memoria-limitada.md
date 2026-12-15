@@ -11,6 +11,113 @@ draft: false
 reviewed: true
 ---
 
+## Laboratório integrado avançado
+
+> **Validação:** projeto novo, execução Docker end-to-end ainda pendente. Os outputs são esperados, não resultados medidos. Ambiente local, sem credenciais reais.
+
+Instale [Docker Compose](https://docs.docker.com/compose/install/); [gRPC Python](https://grpc.io/docs/languages/python/quickstart/), [Psycopg](https://www.psycopg.org/psycopg3/docs/) e [PostgreSQL](https://www.postgresql.org/docs/16/). O Dockerfile instala as libs fixadas e gera stubs. Projeto inspirado no problema de engenharia, não réplica do código proprietário da Datadog.
+
+1. schema.sql gera 100000 endpoints e tabela de findings. PASS exige evidência positiva explícita; ausência de FAIL não basta.
+2. scan.proto define server-streaming. source.py busca páginas por índice, libera conexão antes do yield, gRPC transporta os lotes.
+3. processor.py mantém apenas uma página, confirma cada batch em transação SQL e recupera cursor do sink. Advisory lock por run_id impede dois workers simultâneos para o mesmo run. O universo é estático; em produção use snapshot ou watermark para dados mutáveis.
+```bash
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose run --rm processor
+docker compose logs source
+docker compose exec db psql -U lab -d lab -c "select status,count(*) from findings where run_id='demo' group by status"
+docker compose run --rm processor
+```
+Esperado: 100000 linhas; FAIL 14285, UNKNOWN 7793, PASS 77922. O segundo run não duplica. Compare PAGE_SIZE=100 e PAGE_SIZE=1000 em runs independentes: `docker compose run --rm -e RUN_ID=small -e PAGE_SIZE=100 processor`. O heap medido por tracemalloc não é RSS. Interrompa um run com DELAY=0.1 e repita com o mesmo RUN_ID; o cursor retoma o último batch confirmado. Pare source e observe falha de RPC; reinicie e retome. Não há retry automático, TLS, HA ou benchmark comparável ao artigo original. `docker compose down -v` destrói os dados locais.
+
+
+[Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/2026-12-15-datadog-streaming-memoria-limitada); execute `cd labs/2026-12-15-datadog-streaming-memoria-limitada` na raiz do clone.
+
+### Docker Compose
+
+```yaml
+services:
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: lab, POSTGRES_PASSWORD: local-only, POSTGRES_DB: lab}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  source:
+    build: .
+    command: ["python","source.py"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  processor:
+    build: .
+    command: ["python","processor.py"]
+    environment: {RUN_ID: demo, PAGE_SIZE: "500"}
+    profiles: ["tools"]
+    depends_on:
+      db: {condition: service_healthy}
+      source: {condition: service_healthy}
+volumes:
+  db-data:
+```
+
+### Implementação central
+
+```python
+import os,time,tracemalloc
+import grpc,psycopg
+import scan_pb2 as pb
+import scan_pb2_grpc as rpc
+run=os.getenv("RUN_ID","demo")
+size=int(os.getenv("PAGE_SIZE","500"))
+delay=float(os.getenv("DELAY","0"))
+tracemalloc.start()
+t0=time.monotonic()
+with psycopg.connect("postgresql://lab:local-only@db/lab",autocommit=True) as db,grpc.insecure_channel("source:50051") as channel:
+    # O lock por sessão impede dois processors no mesmo run_id.
+    db.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))",(run,))
+    cursor=db.execute("SELECT coalesce(max(endpoint_id),0) FROM findings WHERE run_id=%s",(run,)).fetchone()[0]
+    for page in rpc.ScannerStub(channel).Read(pb.Request(cursor=cursor,page_size=size),timeout=600):
+        if not page.endpoints or page.next_cursor!=page.endpoints[-1].id: raise RuntimeError("invalid page")
+        rows=[]
+        for e in page.endpoints:
+            if e.id<=cursor: raise RuntimeError("unordered page")
+            cursor=e.id
+            rows.append((run,e.id,e.evidence if e.evidence in ("PASS","FAIL") else "UNKNOWN"))
+        with db.transaction():
+            with db.cursor() as cur:
+                cur.executemany("INSERT INTO findings VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",rows)
+        if delay: time.sleep(delay)
+    counts=dict(db.execute("SELECT status,count(*) FROM findings WHERE run_id=%s GROUP BY status",(run,)).fetchall())
+    print(counts,"heap_peak_bytes",tracemalloc.get_traced_memory()[1],"seconds",time.monotonic()-t0)
+    assert counts=={"FAIL":14285,"UNKNOWN":7793,"PASS":77922},counts
+```
+
+### Arquivos do projeto
+
+- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/Dockerfile)
+- [requirements.txt](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/requirements.txt)
+- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/compose.yaml)
+- [schema.sql](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/schema.sql)
+- [scan.proto](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/scan.proto)
+- [source.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/source.py)
+- [processor.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/2026-12-15-datadog-streaming-memoria-limitada/processor.py)
+
+---
+
+## Contexto e exemplos complementares
+
+
 ## A notícia e o problema de engenharia
 
 Em 14 de dezembro de 2026, o [blog de engenharia da Datadog](https://www.datadoghq.com/blog/engineering/scaling-api-security-findings-with-streaming-and-bounded-memory/) detalhou uma mudança no processamento de resultados de segurança de APIs. A equipe precisava registrar não apenas violações, mas também avaliações bem-sucedidas. O processamento dessas avaliações passou a utilizar aproximadamente 150 MB de pico tanto para catálogos de 50 mil quanto de dois milhões de endpoints, segundo os experimentos descritos pela empresa. Uma [cobertura externa publicada no mesmo dia](https://reveneau.com/ainews/datadog-api-security-pipeline-streaming-150-mb-bounded-memory) repercute esse resultado, mas não constitui uma reprodução independente do benchmark.
