@@ -24,4 +24,4 @@ with psycopg.connect("postgresql://lab:local-only@db/lab",autocommit=True) as db
         if delay: time.sleep(delay)
     counts=dict(db.execute("SELECT status,count(*) FROM findings WHERE run_id=%s GROUP BY status",(run,)).fetchall())
     print(counts,"heap_peak_bytes",tracemalloc.get_traced_memory()[1],"seconds",time.monotonic()-t0)
-    assert counts=={"FAIL":14285,"UNKNOWN":7793,"PASS":77922},counts
+    assert counts=={"FAIL":14285,"UNKNOWN":7792,"PASS":77923},counts

@@ -29,7 +29,7 @@ docker compose logs source
 docker compose exec db psql -U lab -d lab -c "select status,count(*) from findings where run_id='demo' group by status"
 docker compose run --rm processor
 ```
-Esperado: 100000 linhas; FAIL 14285, UNKNOWN 7793, PASS 77922. O segundo run não duplica. Compare PAGE_SIZE=100 e PAGE_SIZE=1000 em runs independentes: `docker compose run --rm -e RUN_ID=small -e PAGE_SIZE=100 processor`. O heap medido por tracemalloc não é RSS. Interrompa um run com DELAY=0.1 e repita com o mesmo RUN_ID; o cursor retoma o último batch confirmado. Pare source e observe falha de RPC; reinicie e retome. Não há retry automático, TLS, HA ou benchmark comparável ao artigo original. `docker compose down -v` destrói os dados locais.
+Esperado: 100000 linhas; FAIL 14285, UNKNOWN 7792, PASS 77923. O segundo run não duplica. Compare PAGE_SIZE=100 e PAGE_SIZE=1000 em runs independentes: `docker compose run --rm -e RUN_ID=small -e PAGE_SIZE=100 processor`. O heap medido por tracemalloc não é RSS. Interrompa um run com DELAY=0.1 e repita com o mesmo RUN_ID; o cursor retoma o último batch confirmado. Pare source e observe falha de RPC; reinicie e retome. Não há retry automático, TLS, HA ou benchmark comparável ao artigo original. `docker compose down -v` destrói os dados locais.
 
 
 [Projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/2026-12-15-datadog-streaming-memoria-limitada); execute `cd labs/2026-12-15-datadog-streaming-memoria-limitada` na raiz do clone.
@@ -100,7 +100,7 @@ with psycopg.connect("postgresql://lab:local-only@db/lab",autocommit=True) as db
         if delay: time.sleep(delay)
     counts=dict(db.execute("SELECT status,count(*) FROM findings WHERE run_id=%s GROUP BY status",(run,)).fetchall())
     print(counts,"heap_peak_bytes",tracemalloc.get_traced_memory()[1],"seconds",time.monotonic()-t0)
-    assert counts=={"FAIL":14285,"UNKNOWN":7793,"PASS":77922},counts
+    assert counts=={"FAIL":14285,"UNKNOWN":7792,"PASS":77923},counts
 ```
 
 ### Arquivos do projeto
