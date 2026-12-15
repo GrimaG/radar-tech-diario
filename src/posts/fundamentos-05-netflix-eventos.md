@@ -1,79 +1,19 @@
 ---
 title: "Arquitetura orientada a eventos na Netflix: Kafka, Flink e Data Mesh"
-description: "Estude os pipelines reais publicados pela Netflix e construa um mini processador de eventos com replay e deduplicação."
+description: "Entenda Kafka, Flink e Data Mesh na Netflix e implemente um pipeline integrado com API Gateway, Kafka e PostgreSQL."
 category: "Fundamentos"
 date: "2026-12-15"
-minutes: 7
+minutes: 22
 tags: ["Netflix","Kafka","Apache Flink","Streaming","Eventos","Sistemas Distribuídos","Idempotência"]
 cover: "/images/fundamentos-05-netflix-eventos-cover.svg"
 coverAlt: "Reconstrução do RDG descrito pela Netflix: API Gateway, Kafka, Flink e Data Mesh."
 foundationOrder: 5
 draft: false
-reviewed: true
+reviewed: false
 ---
 
-## Pipeline real de eventos: API Gateway → Producer → Kafka → Consumer → PostgreSQL
 
-> **Status da edição:** laboratório integrado novo, disponibilizado para estudo. A execução Docker end-to-end ainda não foi realizada; os outputs abaixo são esperados, não resultados medidos. Use somente em ambiente local.
-
-Arquitetura didática inspirada em pipelines Netflix, não réplica de RDG/Data Mesh. Nginx recebe HTTP e encaminha para API Python; Kafka real entrega eventos particionados por perfil; consumer atualiza uma projeção PostgreSQL. Flink não está incluído nesta etapa: o consumer implementa somente projeção e deduplicação, não checkpoints distribuídos, event-time ou watermarks.
-
-## Instalação e fluxo
-
-Instale [Docker Compose](https://docs.docker.com/compose/install/). Imagens e dependências estão no compose e requirements. [Kafka 3.9](https://kafka.apache.org/39/getting-started/quickstart/), [confluent-kafka](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html), [Psycopg](https://www.psycopg.org/psycopg3/docs/), [Flask](https://flask.palletsprojects.com/), [Nginx](https://nginx.org/en/docs/).
-
-1. Leia compose.yaml: kafka inicia, topics provisiona três partitions, db inicializa schema, api/consumer conectam aos serviços, gateway expõe 8080.
-2. Leia api.py: a API valida o evento e só responde 202 após confirmação do broker. O cliente controla event_id.
-3. Leia consumer.py: a transação grava event_id e incrementa a projeção somente na primeira entrega. O offset só é confirmado depois do commit SQL.
-4. Execute em terminais separados:
-
-```bash
-docker compose config
-docker compose up -d --build
-docker compose ps
-docker compose logs -f consumer
-```
-Em outro terminal:
-```bash
-docker compose run --rm smoke
-docker compose exec db psql -U lab -d lab -c 'select * from projection;'
-docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group projection-v1
-```
-Esperado: smoke confirma soma +1 apesar de duas entregas. Kafka pode mostrar dois offsets consumidos; banco tem uma alteração lógica.
-5. Falha parcial: pare consumer, envie eventos com smoke (não use smoke enquanto consumer parado, pois ele espera a projeção), use curl abaixo, depois reinicie:
-```bash
-docker compose stop consumer
-curl -i -X POST http://localhost:8080/events -H 'Content-Type: application/json' -d '{"event_id":"failure-demo","profile":"demo","seconds":15}'
-docker compose start consumer
-docker compose logs -f consumer
-```
-Repita o mesmo curl; o total só cresce uma vez por event_id. Para replay controlado, pare consumer e use outro consumer group com uma tabela de projeção separada; resetar somente offsets sem limpar a deduplicação não reconstrói a projeção.
-6. `docker compose down -v` remove dados locais (destrutivo).
-
-## Trade-offs
-
-At-least-once no transporte, efeito idempotente no banco; não é exactly-once global. Uma falha entre commit e offset provoca redelivery segura. Uma resposta HTTP perdida pode gerar nova publicação; reutilize event_id. Eventos conflitantes com mesmo ID são erro de contrato (o exemplo não implementa DLQ); em produção valide fingerprint antes de aceitar e use uma outbox se a API também alterar estado transacional. Um único broker não prova HA; use múltiplos brokers e replicação em produção. Observe consumer lag, erros e latência de commit; não há benchmark medido.
-
-
-### Código completo, arquivo por arquivo
-
-[Abra o projeto no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-05-netflix-eventos). Na raiz do clone, execute `cd labs/fundamentos-05-netflix-eventos` antes dos comandos acima.
-
-- [Dockerfile](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/Dockerfile)
-- [requirements.txt](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/requirements.txt)
-- [compose.yaml](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/compose.yaml)
-- [nginx.conf](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/nginx.conf)
-- [schema.sql](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/schema.sql)
-- [api.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/api.py)
-- [consumer.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/consumer.py)
-- [smoke.py](https://github.com/GrimaG/radar-tech-diario/blob/main/labs/fundamentos-05-netflix-eventos/smoke.py)
-
----
-
-## Fundamentos e exemplos complementares
-
-
-## 1. Por que a Netflix usa eventos?
+## Por que a Netflix usa eventos?
 
 Um sistema de streaming de vídeo precisa lidar com ações de usuários, mudanças de catálogo, telemetria e muitos consumidores internos. Uma chamada síncrona para cada consumidor acoplaria a experiência do cliente ao tempo e à disponibilidade de todos esses sistemas.
 
@@ -85,7 +25,7 @@ O [artigo Data Mesh de agosto de 2022](https://netflixtechblog.com/data-mesh-a-d
 
 *Diagrama original de estudo. Referência conceitual: [documentação ou publicação técnica](https://netflixtechblog.com/how-and-why-netflix-built-a-real-time-distributed-graph-part-1-ingesting-and-processing-data-80113e124acc). Não é uma figura oficial.*
 
-## 2. Conceitos fundamentais
+## Conceitos fundamentais
 
 Um **evento** descreve algo ocorrido, por exemplo VideoStarted. Um comando solicita uma ação, por exemplo StartVideo. Um log de eventos preserva registros por um período de retenção e permite leitura independente por consumidores.
 
@@ -95,73 +35,7 @@ Flink processa fluxos continuamente e pode manter estado, como contadores por us
 
 O esquema estabelece o contrato da mensagem. Uma mudança de campo pode quebrar consumidores antigos; mantenha compatibilidade e políticas de evolução. CDC captura mudanças do banco e pode alimentar pipelines, mas uma mudança em uma linha não é necessariamente equivalente a um evento de domínio com significado de negócio.
 
-## 3. Ambiente e instalação
-
-Laboratório sem broker: [Python 3.11+](https://www.python.org/downloads/), módulos padrão [sqlite3](https://docs.python.org/3/library/sqlite3.html), json e pathlib, sem pip. Vamos modelar um log de eventos de uma única partição com JSON e uma projeção SQL. Não é Kafka nem Flink rodando de verdade.
-
-Para avançar ao ambiente real, consulte os guias [Kafka Quickstart](https://kafka.apache.org/quickstart/) e [Flink Quickstart](https://flink.apache.org/what-is-flink/flink-operations/), além da [documentação Flink](https://nightlies.apache.org/flink/flink-docs-stable/). Siga os requisitos Java ou Docker específicos da versão instalada. A instalação desses serviços é opcional e não necessária para executar este código.
-
-```bash
-mkdir netflix-events-lab
-cd netflix-events-lab
-# Salve o código em lab.py
-python3 lab.py
-```
-
-Windows: py -3 lab.py.
-
-## 4. Laboratório: reconstruir uma projeção a partir de eventos
-
-```python
-import sqlite3, json
-from contextlib import closing
-
-events = [
-    {"id":"e1","user":"u1","title":"serie-a","type":"VideoStarted"},
-    {"id":"e2","user":"u2","title":"serie-a","type":"VideoStarted"},
-    {"id":"e2","user":"u2","title":"serie-a","type":"VideoStarted"},
-    {"id":"e3","user":"u1","title":"serie-b","type":"VideoStarted"},
-]
-with open("events.jsonl","w",encoding="utf-8") as f:
-    for event in events:
-        f.write(json.dumps(event)+"\n")
-
-def consume(db, filename):
-    with open(filename,encoding="utf-8") as f:
-        for line in f:
-            e=json.loads(line)
-            if e["type"] != "VideoStarted":
-                continue
-            with db:
-                c=db.execute("INSERT OR IGNORE INTO seen VALUES(?)",
-                             (e["id"],))
-                if c.rowcount:
-                    db.execute(
-                        "INSERT INTO views VALUES(?,1) "
-                        "ON CONFLICT(title) DO UPDATE "
-                        "SET count=count+1",(e["title"],))
-
-with closing(sqlite3.connect(":memory:")) as db:
-    db.executescript("""
-    CREATE TABLE seen(id TEXT PRIMARY KEY);
-    CREATE TABLE views(title TEXT PRIMARY KEY,count INTEGER);
-    """)
-    consume(db,"events.jsonl")
-    consume(db,"events.jsonl")
-    result=db.execute("SELECT * FROM views ORDER BY title").fetchall()
-    assert result==[("serie-a",2),("serie-b",1)]
-    print(result)
-```
-
-Saída esperada: [('serie-a', 2), ('serie-b', 1)]. O evento e2 aparece duas vezes no log e o log inteiro é processado novamente. A projeção permanece correta porque o registro de deduplicação e o incremento estão na mesma transação.
-
-### Como esse exercício se relaciona com Kafka e Flink?
-
-O arquivo JSONL representa um log local, sem replicação, retenção automática ou grupos de consumidores. A função consume representa um operador, sem particionamento ou checkpoints distribuídos. A tabela views representa uma visão materializada. A tabela seen implementa uma inbox simples; IDs devem ser estáveis e não podem identificar payloads diferentes. O laboratório pressupõe eventos confiáveis e imutáveis.
-
-Em um pipeline real, o destino deve suportar escrita idempotente ou transacional. A confirmação do offset só deve ocorrer depois que o efeito relevante estiver durável. No Flink, checkpoints coordenam estado e posições das fontes, e a garantia ponta a ponta depende dos conectores.
-
-## 5. Backpressure, replay e evolução
+## Backpressure, replay e evolução
 
 Se o consumidor processa 5 mil eventos por segundo e chegam 8 mil, o atraso cresce 3 mil por segundo. Aumentar partições e workers pode ajudar se as chaves estiverem bem distribuídas; uma chave extremamente popular pode se tornar um hotspot. O armazenamento e o destino precisam acompanhar o throughput.
 
@@ -169,17 +43,399 @@ Replay permite reconstruir projeções e corrigir erros, mas só enquanto os reg
 
 Arquitetura orientada a eventos não implica necessariamente event sourcing. Event sourcing usa o histórico de eventos como fonte de verdade do estado de negócio. Um sistema pode manter um banco relacional como fonte de verdade e emitir eventos para integração. CQRS, por sua vez, separa modelos de leitura e escrita; não exige event sourcing.
 
+
+## Laboratório prático — pipeline de playback com Kafka
+
+O objetivo é construir uma projeção durável de segundos assistidos por perfil, mesmo quando uma mensagem é entregue mais de uma vez. Este é um projeto inspirado no pipeline descrito pela Netflix, não uma implementação oficial de RDG ou Data Mesh. Ele usa um consumer Python em vez de Flink; event time, watermarks e checkpoints distribuídos não são implementados aqui. Para estudar esses mecanismos, consulte o artigo de Flink.
+
+> **Validação:** os arquivos abaixo correspondem ao projeto no GitHub. A execução end-to-end com Docker ainda não foi realizada neste ambiente; todos os outputs de execução abaixo são esperados.
+
+### 1. Topologia e contrato
+
+```text
+Client (curl / smoke.py)
+  | HTTP POST /events :8080
+  v
+gateway (Nginx :80)
+  | HTTP :8000
+  v
+api (Flask + Kafka Producer)
+  | Kafka :9092, topic playback.v1, key=profile
+  v
+kafka (3 partitions)
+  | group projection-v1
+  v
+consumer (processo Python independente)
+  | SQL :5432, commit da transação
+  v
+db (PostgreSQL: processed + projection)
+
+GET /profiles/{profile}: gateway -> api -> db
+Offset confirmado: consumer -> kafka, após commit SQL
+```
+
+O contrato de entrada contém event_id (estável nos retries), profile (chave de particionamento) e seconds (inteiro de 1 a 3600). A API responde 202 após confirmação do broker, não após processamento do consumer. A projeção é eventualmente consistente.
+
+### 2. Ambiente e instalação
+
+Instale [Docker Engine/Desktop](https://docs.docker.com/get-docker/), [Docker Compose v2](https://docs.docker.com/compose/install/) e [Git](https://git-scm.com/downloads). Os containers fornecem Python 3.12, Kafka 3.9.1, PostgreSQL 16 e Nginx 1.27; não é necessário instalar esses runtimes na máquina. As dependências Python são [Flask 3.1.0](https://flask.palletsprojects.com/), [confluent-kafka 2.8.0](https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html) e [Psycopg 3.2.6](https://www.psycopg.org/psycopg3/docs/). Consulte também [Kafka](https://kafka.apache.org/39/getting-started/quickstart/), [PostgreSQL 16](https://www.postgresql.org/docs/16/) e [Nginx](https://nginx.org/en/docs/). O Dockerfile instala as bibliotecas via pip; json, signal, threading, time e urllib são módulos padrão.
+
+```bash
+git clone https://github.com/GrimaG/radar-tech-diario.git
+cd radar-tech-diario/labs/fundamentos-05-netflix-eventos
+docker compose version
+```
+
+[Projeto completo e README no GitHub](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-05-netflix-eventos).
+
+```text
+fundamentos-05-netflix-eventos/
+  compose.yaml
+  Dockerfile
+  requirements.txt
+  nginx.conf
+  schema.sql
+  api.py
+  consumer.py
+  smoke.py
+  README.md
+```
+
+### 3. Infraestrutura e build
+
+O Compose provisiona o broker Kafka em KRaft, cria o topic antes dos serviços Python, inicializa as tabelas PostgreSQL e expõe somente o gateway ao host, na porta 8080. Os volumes mantêm os dados entre reinicializações. O broker único e as credenciais locais são deliberadamente de laboratório: não representam configuração HA ou segura de produção.
+
+### `compose.yaml`
+
+```yaml
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    volumes: [kafka-data:/tmp/kraft-combined-logs]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  topics:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server","kafka:9092","--create","--if-not-exists","--topic","playback.v1","--partitions","3","--replication-factor","1"]
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: local-only
+      POSTGRES_DB: lab
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    build: .
+    command: ["python","api.py"]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  gateway:
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on:
+      api: {condition: service_healthy}
+  consumer:
+    build: .
+    command: ["python","consumer.py"]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      db: {condition: service_healthy}
+  smoke:
+    build: .
+    command: ["python","smoke.py"]
+    profiles: ["test"]
+    depends_on: [gateway, consumer]
+volumes:
+  kafka-data:
+  db-data:
+```
+
+### `Dockerfile`
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+```
+
+### `requirements.txt`
+
+```text
+Flask==3.1.0
+confluent-kafka==2.8.0
+psycopg[binary]==3.2.6
+```
+
+### 4. API Gateway
+
+Nginx encaminha as chamadas HTTP ao serviço api, limita o tamanho do request e configura timeouts. O cliente não precisa conhecer o endereço interno do producer ou do banco.
+
+### `nginx.conf`
+
+```nginx
+server {
+  listen 80;
+  client_max_body_size 16k;
+  location / {
+    proxy_pass http://api:8000;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 12s;
+  }
+}
+```
+
+### 5. Producer — API independente
+
+A API valida o contrato, publica em playback.v1 usando profile como key e aguarda o delivery callback antes de retornar 202. Em caso de resposta incerta, o cliente deve repetir o mesmo event_id. A idempotência do producer Kafka não substitui a deduplicação de requests HTTP.
+
+### `api.py`
+
+```python
+import json
+from flask import Flask, request, jsonify
+from confluent_kafka import Producer
+import psycopg
+
+app = Flask(__name__)
+producer = Producer({"bootstrap.servers": "kafka:9092", "enable.idempotence": True,
+                     "acks": "all", "delivery.timeout.ms": 8000})
+DSN = "postgresql://lab:local-only@db/lab"
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/events")
+def publish():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return {"error": "invalid event"}, 400
+    event_id, profile, seconds = (data.get(k) for k in ("event_id", "profile", "seconds"))
+    if not (isinstance(event_id, str) and 0 < len(event_id) <= 100
+            and isinstance(profile, str) and 0 < len(profile) <= 100
+            and type(seconds) is int and 0 < seconds <= 3600):
+        return {"error": "invalid event"}, 400
+    # Um producer por processo; delivery callback pertence à mensagem.
+    from threading import Event
+    done, errors = Event(), []
+    def delivered(err, _msg):
+        if err:
+            errors.append(str(err))
+        done.set()
+    try:
+        producer.produce("playback.v1", key=profile, value=json.dumps(data),
+                         on_delivery=delivered)
+    except (BufferError, RuntimeError):
+        return {"error": "broker unavailable"}, 503
+    import time
+    deadline = time.monotonic() + 9
+    while not done.is_set() and time.monotonic() < deadline:
+        producer.poll(0.1)
+    if not done.is_set() or errors:
+        return {"error": "delivery uncertain; retry same event_id"}, 503
+    return jsonify(event_id=event_id), 202
+
+@app.get("/profiles/<profile>")
+def projection(profile):
+    with psycopg.connect(DSN) as db:
+        row = db.execute("SELECT seconds FROM projection WHERE profile=%s", (profile,)).fetchone()
+    return {"seconds": row[0] if row else 0}
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000, threaded=True)
+```
+
+### 6. Consumer e persistência
+
+A primary key de processed é a barreira de deduplicação. A atualização de projection e o registro de processed compartilham a transação. Um crash após o commit SQL e antes do commit do offset gera redelivery, sem incrementar o contador novamente. Um payload diferente com o mesmo ID gera erro e exige intervenção: este projeto não implementa DLQ.
+
+### `schema.sql`
+
+```sql
+CREATE TABLE processed (event_id text PRIMARY KEY, profile text NOT NULL, seconds integer NOT NULL);
+CREATE TABLE projection (profile text PRIMARY KEY, seconds bigint NOT NULL CHECK (seconds >= 0));
+```
+
+### `consumer.py`
+
+```python
+import json
+import signal
+from confluent_kafka import Consumer
+import psycopg
+
+running = True
+def stop(*_):
+    global running
+    running = False
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+consumer = Consumer({"bootstrap.servers": "kafka:9092", "group.id": "projection-v1",
+                     "enable.auto.commit": False, "auto.offset.reset": "earliest"})
+consumer.subscribe(["playback.v1"])
+try:
+    with psycopg.connect("postgresql://lab:local-only@db/lab", autocommit=True) as db:
+        while running:
+            msg = consumer.poll(1)
+            if msg is None:
+                continue
+            if msg.error():
+                raise RuntimeError(msg.error())
+            e = json.loads(msg.value())
+            # Deduplicação e efeito compartilham a mesma transação.
+            with db.transaction():
+                row = db.execute("INSERT INTO processed VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING event_id",
+                                 (e["event_id"], e["profile"], e["seconds"])).fetchone()
+                if row:
+                    db.execute("INSERT INTO projection VALUES (%s,%s) ON CONFLICT(profile) DO UPDATE SET seconds=projection.seconds+EXCLUDED.seconds",
+                               (e["profile"], e["seconds"]))
+                else:
+                    prior = db.execute("SELECT profile, seconds FROM processed WHERE event_id=%s",
+                                       (e["event_id"],)).fetchone()
+                    if prior != (e["profile"], e["seconds"]):
+                        raise ValueError("conflicting event_id: operator intervention required")
+            consumer.commit(message=msg, asynchronous=False)
+            print(f"partition={msg.partition()} offset={msg.offset()} new={bool(row)}", flush=True)
+finally:
+    consumer.close()
+```
+
+### 7. Execute o fluxo completo
+
+Terminal A: valide a configuração, suba os serviços e observe o consumer.
+
+```bash
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose logs -f consumer
+```
+
+O serviço topics deve terminar com código 0; gateway, api, kafka, db e consumer devem estar ativos. Se o broker não ficar healthy, consulte docker compose logs kafka topics; para a API, docker compose logs api gateway.
+
+Terminal B: publique pelo gateway duas vezes o mesmo evento (use IDs novos se repetir o exercício com volumes existentes).
+
+```bash
+curl -i -X POST http://localhost:8080/events \
+  -H 'Content-Type: application/json' \
+  -d '{"event_id":"play-001","profile":"viewer-001","seconds":15}'
+curl -i -X POST http://localhost:8080/events \
+  -H 'Content-Type: application/json' \
+  -d '{"event_id":"play-001","profile":"viewer-001","seconds":15}'
+curl http://localhost:8080/profiles/viewer-001
+```
+
+Saídas esperadas: duas respostas HTTP 202; no consumer, duas linhas com partition e offset e new=True / new=False para uma primeira execução em ambiente limpo. Depois da convergência, GET retorna {"seconds":15}, não 30. O número real da partição e dos offsets depende do broker.
+
+Inspecione o topic, o progresso do grupo e o efeito persistido:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic playback.v1
+docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group projection-v1
+docker compose exec db psql -U lab -d lab -c 'SELECT * FROM processed;'
+docker compose exec db psql -U lab -d lab -c 'SELECT * FROM projection;'
+```
+
+O registro de play-001 aparece uma vez em processed. A projeção de viewer-001 deve conter 15 segundos.
+
+### 8. Teste automatizado e falha parcial
+
+O smoke é um cliente independente, que usa IDs aleatórios, publica duas vezes e verifica a projeção pela API através do gateway.
+
+### `smoke.py`
+
+```python
+import json, time, uuid, urllib.request
+base = "http://gateway"
+profile = uuid.uuid4().hex
+data = json.dumps({"event_id": uuid.uuid4().hex, "profile": profile, "seconds": 1}).encode()
+for _ in range(2):
+    with urllib.request.urlopen(urllib.request.Request(base+"/events", data=data, headers={"Content-Type":"application/json"}), timeout=15) as r:
+        assert r.status == 202
+for _ in range(60):
+    with urllib.request.urlopen(base+"/profiles/"+profile, timeout=3) as r:
+        if json.load(r)["seconds"] == 1:
+            break
+    time.sleep(0.5)
+else:
+    raise AssertionError("projection did not converge")
+time.sleep(2)
+with urllib.request.urlopen(base+"/profiles/"+profile, timeout=3) as r:
+    assert json.load(r)["seconds"] == 1
+print("projection: +1 (duplicate did not change total)")
+```
+
+```bash
+docker compose run --rm smoke
+```
+
+Output esperado: `projection: +1 (duplicate did not change total)`.
+
+Agora interrompa somente o consumer, envie outro evento pelo gateway e consulte a projeção:
+
+```bash
+docker compose stop consumer
+curl -i -X POST http://localhost:8080/events \
+  -H 'Content-Type: application/json' \
+  -d '{"event_id":"play-002","profile":"viewer-001","seconds":5}'
+curl http://localhost:8080/profiles/viewer-001
+docker compose start consumer
+docker compose logs --tail=20 consumer
+curl http://localhost:8080/profiles/viewer-001
+```
+
+Esperado após o restart e convergência: 20 segundos no perfil usado no exercício anterior. Enquanto o consumer estava parado, o broker aceitou o evento e a projeção permaneceu em 15. Se o GET ainda retornar 15 após o restart, aguarde o processamento e consulte os logs/lag. Repetir play-002 com o mesmo payload não aumenta o total.
+
+Para limpar, use `docker compose down`; `docker compose down -v` apaga também os volumes locais e seus dados.
+
+### 9. Limites e extensões
+
+A semântica é at-least-once no transporte com efeito idempotente no banco, não exactly-once global. O broker único não testa tolerância à perda do nó. O healthcheck HTTP não verifica toda a cadeia; uma versão de produção deve separar liveness de readiness, instrumentar lag, latência, erros e throughput, proteger o gateway e as conexões, configurar replicação, e tratar eventos inválidos. Para replay integral, use uma nova projeção e um novo grupo ou coordene reset dos offsets e da deduplicação; mudar offsets isoladamente não reconstitui a projeção.
+
 ## Exercícios
 
-- Acrescente um tipo VideoFinished e uma projeção separada.
-- Simule uma falha entre registro de seen e incremento e confirme rollback.
-- Divida eventos por hash de usuário e explique quais ordenações são preservadas.
-- Compare publicação direta no broker com transactional outbox.
-- Desenhe uma estratégia para alterar o esquema sem interromper consumidores antigos.
-
-## Nota de validação
-
-Deduplicação e replay da projeção reproduzidos em teste local equivalente; Kafka e Flink reais não foram executados. Os exemplos representam laboratórios locais, não validação de sistemas de produção.
+- Adicione outro consumer group com uma projeção separada, sem modificar a original.
+- Implemente uma DLQ para conflitos de event_id, com teste de integração.
+- Compare publicação direta e transactional outbox quando a API também precisa gravar estado.
+- Implemente um job Flink real com event time, watermarks e checkpoint, e compare suas garantias com este consumer.
 
 ## Referências
 
