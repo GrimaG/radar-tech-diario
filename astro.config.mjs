@@ -1,0 +1,1 @@
+import {defineConfig} from 'astro/config'; export default defineConfig({site:'https://grimag.github.io',base:'/Tech',output:'static'});
