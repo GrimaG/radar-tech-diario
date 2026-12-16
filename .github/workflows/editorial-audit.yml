@@ -1,0 +1,52 @@
+name: Inventario editorial verificavel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/posts/**"
+      - "editorial/drafts/**"
+      - "editorial/tools/review_audit.py"
+      - "editorial/REVIEW_POLICY.md"
+      - ".github/workflows/editorial-audit.yml"
+  workflow_dispatch:
+  schedule:
+    # 07:45 em Brasilia (UTC-3); revisao ChatGPT as 08:00.
+    - cron: "45 10 * * *"
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: radar-editorial-audit
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    name: Inventario + evidencias da main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ler artigos e jobs E2E vinculados ao SHA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 editorial/tools/review_audit.py
+      - name: Persistir fila na issue 2
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -s .review-audit/issue-payload.json
+          gh api repos/${{ github.repository }}/issues/2 \
+            --method PATCH --input .review-audit/issue-payload.json >/dev/null
+      - name: Guardar evidencia em artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editorial-audit-${{ github.run_id }}
+          path: .review-audit/
+          if-no-files-found: error
+          retention-days: 30
