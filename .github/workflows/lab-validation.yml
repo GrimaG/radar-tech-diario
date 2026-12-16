@@ -1,0 +1,87 @@
+name: Validar laboratorios integrados
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "labs/**"
+      - "editorial/drafts/labs/**"
+      - "ci/**"
+      - ".github/workflows/lab-validation.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "labs/**"
+      - "editorial/drafts/labs/**"
+      - "ci/**"
+      - ".github/workflows/lab-validation.yml"
+  workflow_dispatch:
+  schedule:
+    # 06:23 em Brasilia (UTC-3); pushes tambem disparam testes.
+    - cron: "23 9 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-validation-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Inventario de projetos
+    runs-on: ubuntu-latest
+    outputs:
+      labs: ${{ steps.inventory.outputs.labs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: inventory
+        name: Descobrir projetos com Docker Compose
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          directories = sorted({
+              str(file.parent)
+              for root in (Path("labs"), Path("editorial/drafts/labs"))
+              for file in root.glob("*/compose.yaml")
+          })
+          if not directories:
+              raise SystemExit("ERRO: nenhum compose.yaml de laboratorio localizado.")
+          print("Projetos:", ", ".join(directories))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("labs=" + json.dumps(directories, separators=(",", ":")) + "\n")
+          PY
+
+  test:
+    name: Teste E2E — ${{ matrix.lab }}
+    needs: discover
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        lab: ${{ fromJSON(needs.discover.outputs.labs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirmar Docker e Compose
+        run: |
+          docker version
+          docker compose version
+      - name: Validar infraestrutura e executar teste integrado real
+        shell: bash
+        env:
+          LAB_DIR: ${{ matrix.lab }}
+        run: bash ci/test-lab.sh "$LAB_DIR"
+      - name: Preservar logs para diagnostico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-logs-${{ strategy.job-index }}
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 14
