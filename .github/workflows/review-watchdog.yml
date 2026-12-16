@@ -1,0 +1,87 @@
+name: Watchdog da revisao editorial
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 09:30 BRT (UTC-3): auditoria externa da execucao das 08:00.
+    - cron: "30 12 * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  verify-review-progress:
+    name: Exigir inicio e resultado auditaveis
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Validar journal da revisao das 08h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone, time
+          from zoneinfo import ZoneInfo
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          zone = ZoneInfo("America/Sao_Paulo")
+          today = datetime.now(zone).date()
+          threshold = datetime.combine(today, time(7, 50), tzinfo=zone).astimezone(timezone.utc)
+          url_base = "https://api.github.com/repos/" + repo
+          headers = {
+              "Authorization": "Bearer " + token,
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "radar-review-watchdog",
+          }
+
+          def call(path, method="GET", data=None):
+              content = json.dumps(data).encode() if data is not None else None
+              req = urllib.request.Request(url_base + "/" + path, headers=headers, data=content, method=method)
+              with urllib.request.urlopen(req, timeout=25) as resp:
+                  return json.load(resp)
+
+          since = urllib.parse.quote(threshold.isoformat().replace("+00:00", "Z"))
+          comments = []
+          for page in range(1, 11):
+              chunk = call("issues/2/comments?per_page=100&page=" + str(page) + "&since=" + since)
+              comments += chunk
+              if len(chunk) < 100:
+                  break
+          else:
+              raise RuntimeError("Journal >1000 comentarios desde hoje: paginacao incompleta")
+
+          current = []
+          for c in comments:
+              created = datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+              if created >= threshold:
+                  current.append(c)
+          starts = [c for c in current if "[radar-review:start]" in (c.get("body") or "")]
+          ends = [c for c in current if "[radar-review:end]" in (c.get("body") or "")]
+          valid = bool(starts and ends)
+          url = "https://github.com/" + repo + "/issues/2"
+          if not valid:
+              marker = "[radar-review:watchdog:" + str(today) + "]"
+              already_reported = any(marker in (c.get("body") or "") for c in current)
+              reason = ("sem inicio" if not starts else "") + (" e " if not starts and not ends else "") + ("sem resultado" if not ends else "")
+              if not already_reported:
+                  call("issues/2/comments", "POST", {"body":
+                      marker + " ⚠️ Revisão diária das 08h sem journal completo (" + reason +
+                      "). A execução agendada não está comprovada como revisão operacional. " +
+                      "Veja o workflow watchdog e a fila: " + url})
+              raise SystemExit("FALHA OPERACIONAL: "+reason+". Tarefa completed nao comprova trabalho.")
+          start_ids = ", ".join(str(c["id"]) for c in starts)
+          end_ids = ", ".join(str(c["id"]) for c in ends)
+          message = "Journal confirmado, início: " + start_ids + ", resultado: " + end_ids + ". Isso NAO aprova o conteúdo; conferir evidências do comentário."
+          print(message)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as f:
+                  f.write(message + "\n\n" + url + "\n")
+          PY
