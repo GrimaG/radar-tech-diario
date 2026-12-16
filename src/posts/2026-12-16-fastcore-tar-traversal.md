@@ -102,7 +102,7 @@ if (not name or path.is_absolute() or ".." in path.parts
     raise RejectedArchive(f"membro não permitido: {member.name!r}")
 ```
 
-Usar `PurePosixPath` é intencional: o formato TAR usa separadores de caminho POSIX mesmo num host Windows. A allowlist opera sobre a representação do arquivo, antes de qualquer operação de filesystem. Checamos também unicidade dos nomes normalizados e `max_files` / `max_total_bytes` antes de criar staging. Essa política não cobre todas as ambigüidades possíveis de sistemas de arquivos case-insensitive ou nomes especiais de Windows; rode o serviço de ingestão sob ambiente Linux controlado para esta demonstração.
+Usar `PurePosixPath` é intencional: o formato TAR usa separadores de caminho POSIX mesmo num host Windows. A allowlist opera sobre a representação do arquivo, antes de qualquer operação de filesystem. Checamos também unicidade dos nomes normalizados e `max_files` / `max_total_bytes` antes de criar staging. Essa política não cobre todas as ambiguidades possíveis de sistemas de arquivos case-insensitive ou nomes especiais de Windows; rode o serviço de ingestão sob ambiente Linux controlado para esta demonstração.
 
 ### 2. Copiar em streaming para staging e só depois publicar
 
