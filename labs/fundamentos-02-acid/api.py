@@ -1,4 +1,4 @@
-import os, socket
+import socket
 from flask import Flask, request, jsonify
 import psycopg
 app = Flask(__name__)
@@ -6,13 +6,20 @@ DSN = "postgresql://lab:local-only@db/lab"
 
 @app.get("/health")
 def health():
-    return {"status":"ok"}
+    try:
+        with psycopg.connect(DSN, connect_timeout=2) as db:
+            db.execute("SELECT 1")
+        return {"status":"ok"}
+    except psycopg.Error:
+        return {"status":"unavailable"},503
 
 @app.get("/state")
 def state():
-    with psycopg.connect(DSN) as db:
-        accounts = dict(db.execute("SELECT id,balance FROM accounts").fetchall())
-        count = db.execute("SELECT count(*) FROM transfers WHERE status='applied'").fetchone()[0]
+    # Uma única instrução usa o mesmo snapshot MVCC para saldos e contagem.
+    with psycopg.connect(DSN, connect_timeout=2) as db:
+        accounts, count = db.execute("""SELECT
+            (SELECT jsonb_object_agg(id,balance) FROM accounts),
+            (SELECT count(*) FROM transfers WHERE status='applied')""").fetchone()
     return {"accounts":accounts,"applied":count}
 
 @app.post("/transfers")
@@ -25,7 +32,7 @@ def transfer():
             and dst in ("a","b") and src!=dst and type(amount) is int and 0<amount<=10**9):
         return {"error":"invalid transfer"},400
     try:
-        with psycopg.connect(DSN, autocommit=True) as db:
+        with psycopg.connect(DSN, autocommit=True, connect_timeout=2) as db:
             with db.transaction():
                 db.execute("SET LOCAL lock_timeout = '3s'")
                 # O índice único serializa retries do mesmo identificador entre réplicas.
