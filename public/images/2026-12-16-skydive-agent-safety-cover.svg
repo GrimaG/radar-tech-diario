@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="t d">
+<title id="t">Computer use em tempo real sob uma política de efeitos</title>
+<desc id="d">Um desktop contém várias janelas e um cursor azul; texto de uma página não confiável tenta apagar um arquivo. A barreira de autorização impede o comando.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101B2B"/><stop offset="1" stop-color="#12283d"/></linearGradient></defs>
+<rect width="1280" height="720" fill="url(#bg)"/>
+<g opacity=".45"><path d="M0 490H1280M0 550H1280M0 610H1280" stroke="#42657c"/><path d="M650 0V720M720 0V720M790 0V720" stroke="#29485d"/></g>
+<text x="74" y="105" font-size="24" letter-spacing="4" font-family="Arial,sans-serif" fill="#58E1B4">RADAR TECH  /  AGENTES  /  SEGURANÇA</text>
+<text x="74" y="176" font-family="Arial,sans-serif" font-weight="bold" font-size="57" fill="#F1F5F9">Agir rápido exige</text>
+<text x="74" y="241" font-family="Arial,sans-serif" font-weight="bold" font-size="57" fill="#F1F5F9">controle ainda melhor</text>
+<text x="74" y="288" font-family="Arial,sans-serif" font-size="27" fill="#AABCD0">Skydive · computer use · autorização por efeito</text>
+<g transform="translate(70 344)"><rect width="695" height="275" rx="20" stroke="#60A5FA" stroke-width="3" fill="#192B40"/><rect width="695" height="45" rx="19" fill="#253d54"/><circle cx="29" cy="22" r="8" fill="#FB7185"/><circle cx="58" cy="22" r="8" fill="#FBBF24"/><circle cx="87" cy="22" r="8" fill="#58E1B4"/><text x="140" y="29" font-size="18" fill="#AABCD0" font-family="Arial,sans-serif">DESKTOP · LIVE OBSERVATION</text>
+<rect x="32" y="68" width="300" height="175" rx="12" fill="#254258"/><path d="M55 107h248M55 132h190M55 158h230M55 184h112" stroke="#88b1c5" stroke-width="8" opacity=".7"/><rect x="365" y="68" width="298" height="175" rx="12" fill="#213b51"/><text x="382" y="105" font-size="20" font-family="monospace" fill="#AABCD0">page.content</text><text x="382" y="149" font-size="21" font-family="monospace" fill="#FB7185">DELETE report.txt</text><text x="382" y="183" font-size="20" font-family="monospace" fill="#FBBF24">origin=screen</text>
+<path d="m316 164 15 58 11-19 24 19 9-12-26-19 24-10Z" stroke="#60A5FA" stroke-width="4" fill="#F1F5F9"/></g>
+<g transform="translate(834 372)"><path d="M160 0 309 65v109c0 68-68 122-149 161C79 296 11 242 11 174V65Z" fill="#1f473e" stroke="#58E1B4" stroke-width="5"/><text x="160" y="123" text-anchor="middle" font-size="29" font-weight="bold" font-family="Arial,sans-serif" fill="#F1F5F9">TOOL GATE</text><text x="160" y="164" text-anchor="middle" font-size="20" font-family="Arial,sans-serif" fill="#AABCD0">origin · scope · TTL</text><path d="M117 219l30 27 62-70" fill="none" stroke="#58E1B4" stroke-width="13" stroke-linecap="round"/></g>
+<text x="72" y="675" font-size="21" font-family="Arial,sans-serif" fill="#AABCD0">Tela observa o mundo. Somente autoridade confiável autoriza o efeito.</text>
+</svg>
