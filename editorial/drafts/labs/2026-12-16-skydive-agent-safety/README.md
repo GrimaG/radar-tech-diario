@@ -4,21 +4,21 @@ Este projeto ilustra **um policy enforcement point independente** e não usa o S
 
 ## Pré-requisitos
 - [Python 3.12+](https://www.python.org/downloads/), sem pacotes pip: usamos somente stdlib (hashlib, hmac, secrets, threading, pathlib, os, dataclasses, unittest).
-- Opcional: [Docker](https://docs.docker.com/get-docker/) + [Compose v2](https://docs.docker.com/compose/install/). Imagem fixada: \`python:3.12.12-slim\`.
+- Opcional: [Docker](https://docs.docker.com/get-docker/) + [Compose v2](https://docs.docker.com/compose/install/). Imagem fixada: `python:3.12.12-slim`.
 - Diretório temporário privado de teste, sem segredos reais, sem credenciais e sem rede.
 
 ## Arquivos e contratos
 
 | Arquivo | Responsabilidade |
 |---|---|
-| \`guardian.py\` | Action imutável, autorização explícita, allowlist de nomes e ferramentas, operação com efeitos, stop e trilha de auditoria HMAC encadeada em memória |
-| \`test_guardian.py\` | Injeção de comandos por origem não confiável, TTL/replay, nomes, concorrência intra-processo e stop |
-| \`compose.yaml\` | Apenas runner Python, não um simulador da arquitetura proprietária |
-| \`ci.sh\` | Execução real de cinco testes com Python no Docker |
+| `guardian.py` | Action imutável, autorização explícita, allowlist de nomes e ferramentas, operação com efeitos, stop e trilha de auditoria HMAC encadeada em memória |
+| `test_guardian.py` | Injeção de comandos por origem não confiável, TTL/replay, nomes, concorrência intra-processo e stop |
+| `compose.yaml` | Apenas runner Python, não um simulador da arquitetura proprietária |
+| `ci.sh` | Execução real de cinco testes com Python no Docker |
 
 ## Rodar localmente
 
-\`\`\`bash
+```bash
 python3 --version
 python3 -m unittest discover -v
 # alternativa com Docker
@@ -26,16 +26,16 @@ docker compose config
 docker compose up -d --wait
 docker compose run --rm tester python -m unittest discover -v
 docker compose down --volumes --remove-orphans
-\`\`\`
+```
 
-A saída **esperada** é cinco testes e \`OK\`. O teste de concorrência dispara oito threads tentando criar o mesmo nome e exige um único sucesso; isso não é benchmark de performance. O teste de prompt injection representa texto de tela como \`origin="screen"\` e prova que a policy recusa sua conversão em chamada de ferramenta autorizada.
+A saída **esperada** é cinco testes e `OK`. O teste de concorrência dispara oito threads tentando criar o mesmo nome e exige um único sucesso; isso não é benchmark de performance. O teste de prompt injection representa texto de tela como `origin="screen"` e prova que a policy recusa sua conversão em chamada de ferramenta autorizada.
 
 ## Limites
 
 - Token de confirmação armazenado em memória, logo não é mecanismo distribuído ou durável; uma API real precisaria de armazenamento transacional, identidade autenticada e anti-replay entre workers.
 - A auditoria HMAC é uma demonstração: os registros e a chave estão no mesmo processo. Persistência verificável exigiria append-only log externo, rotação de chaves e assinaturas.
-- \`unlink\` após \`is_file\` não impede TOCTOU por outro processo hostil que possa modificar a pasta. O laboratório pressupõe workspace **privado**; uma execução privilegiada real usaria escopos, handle-based APIs e identidade do OS.
-- \`O_NOFOLLOW\` não existe em todos os sistemas, e não transforma o exemplo num sandbox de segurança.
+- `unlink` após `is_file` não impede TOCTOU por outro processo hostil que possa modificar a pasta. O laboratório pressupõe workspace **privado**; uma execução privilegiada real usaria escopos, handle-based APIs e identidade do OS.
+- `O_NOFOLLOW` não existe em todos os sistemas, e não transforma o exemplo num sandbox de segurança.
 - Esta implementação não observa vídeo, não interpreta voz, não faz cliques e não reproduz as salvaguardas proprietárias do Skydive.
 
 ## Rastreabilidade
