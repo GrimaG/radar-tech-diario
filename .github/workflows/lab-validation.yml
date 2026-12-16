@@ -5,14 +5,16 @@ on:
     branches: [main]
     paths:
       - "labs/**"
-      - "editorial/drafts/labs/**"
+      - "editorial/drafts/**"
+      - "src/posts/**"
       - "ci/**"
       - ".github/workflows/lab-validation.yml"
   pull_request:
     branches: [main]
     paths:
       - "labs/**"
-      - "editorial/drafts/labs/**"
+      - "editorial/drafts/**"
+      - "src/posts/**"
       - "ci/**"
       - ".github/workflows/lab-validation.yml"
   workflow_dispatch:

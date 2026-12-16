@@ -9,6 +9,9 @@ on:
       - "editorial/tools/review_audit.py"
       - "editorial/REVIEW_POLICY.md"
       - ".github/workflows/editorial-audit.yml"
+  workflow_run:
+    workflows: ["Validar laboratorios integrados"]
+    types: [completed]
   workflow_dispatch:
   schedule:
     # 07:45 em Brasilia (UTC-3); revisao ChatGPT as 08:00.
