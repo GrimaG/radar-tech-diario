@@ -1,4 +1,4 @@
-# Laboratório de transações distribuídas
+# Laboratório de transações locais em PostgreSQL com APIs distribuídas
 
 ## Laboratório prático — duas réplicas de API e PostgreSQL
 
@@ -15,7 +15,7 @@ smoke (10 threads) / curl
 
 ### Ambiente e estrutura
 
-Instale [Docker Compose v2](https://docs.docker.com/compose/install/), [Docker](https://docs.docker.com/get-docker/) e [Git](https://git-scm.com/downloads). O build instala [Flask 3.1.0](https://flask.palletsprojects.com/) e [Psycopg 3.2.6](https://www.psycopg.org/psycopg3/docs/); [PostgreSQL 16](https://www.postgresql.org/docs/16/) e [Nginx 1.27](https://nginx.org/en/docs/) rodam em containers. Não é necessário instalar Python localmente. Veja [o projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-02-acid).
+Instale [Docker Compose v2](https://docs.docker.com/compose/install/), [Docker](https://docs.docker.com/get-docker/) e [Git](https://git-scm.com/downloads). O runtime do container é Python 3.12; json, uuid, time, random, urllib e concurrent.futures são módulos padrão. O build instala [Flask 3.1.0](https://flask.palletsprojects.com/) e [Psycopg 3.2.6](https://www.psycopg.org/psycopg3/docs/); [PostgreSQL 16](https://www.postgresql.org/docs/16/) e [Nginx 1.27](https://nginx.org/en/docs/) rodam em containers. Não é necessário instalar Python localmente. Veja [o projeto completo](https://github.com/GrimaG/radar-tech-diario/tree/main/labs/fundamentos-02-acid).
 
 ```bash
 git clone https://github.com/GrimaG/radar-tech-diario.git
@@ -134,7 +134,7 @@ O endpoint POST /transfers recebe request_id, source, destination e amount. A in
 ### `api.py`
 
 ```python
-import os, socket
+import socket
 from flask import Flask, request, jsonify
 import psycopg
 app = Flask(__name__)
@@ -142,13 +142,20 @@ DSN = "postgresql://lab:local-only@db/lab"
 
 @app.get("/health")
 def health():
-    return {"status":"ok"}
+    try:
+        with psycopg.connect(DSN, connect_timeout=2) as db:
+            db.execute("SELECT 1")
+        return {"status":"ok"}
+    except psycopg.Error:
+        return {"status":"unavailable"},503
 
 @app.get("/state")
 def state():
-    with psycopg.connect(DSN) as db:
-        accounts = dict(db.execute("SELECT id,balance FROM accounts").fetchall())
-        count = db.execute("SELECT count(*) FROM transfers WHERE status='applied'").fetchone()[0]
+    # Uma única instrução usa o mesmo snapshot MVCC para saldos e contagem.
+    with psycopg.connect(DSN, connect_timeout=2) as db:
+        accounts, count = db.execute("""SELECT
+            (SELECT jsonb_object_agg(id,balance) FROM accounts),
+            (SELECT count(*) FROM transfers WHERE status='applied')""").fetchone()
     return {"accounts":accounts,"applied":count}
 
 @app.post("/transfers")
@@ -161,7 +168,7 @@ def transfer():
             and dst in ("a","b") and src!=dst and type(amount) is int and 0<amount<=10**9):
         return {"error":"invalid transfer"},400
     try:
-        with psycopg.connect(DSN, autocommit=True) as db:
+        with psycopg.connect(DSN, autocommit=True, connect_timeout=2) as db:
             with db.transaction():
                 db.execute("SET LOCAL lock_timeout = '3s'")
                 # O índice único serializa retries do mesmo identificador entre réplicas.
@@ -220,7 +227,8 @@ O smoke faz 20 chamadas com uma mesma chave e dez chamadas com chaves distintas,
 ### `smoke.py`
 
 ```python
-import json, uuid, time, urllib.request, urllib.error
+import json, uuid, time, random, urllib.request, urllib.error
+import psycopg
 from concurrent.futures import ThreadPoolExecutor
 BASE="http://gateway"
 def call(path,data=None):
@@ -235,7 +243,7 @@ def call(path,data=None):
                 return e.code,json.load(e)
         except OSError:
             pass
-        time.sleep(min(2,0.1*2**i))
+        time.sleep(random.uniform(0,min(2,0.1*2**i)))
     raise RuntimeError("service unavailable")
 def transfer(k,n,src="a",dst="b"):
     return call("/transfers",{"request_id":k,"source":src,"destination":dst,"amount":n})[0]
@@ -253,7 +261,30 @@ assert after["accounts"]["b"]==before["accounts"]["b"]+200
 assert after["applied"]==before["applied"]+11
 assert sum(after["accounts"].values())==sum(before["accounts"].values())
 assert transfer(uid(),200,"b","a")==200
+# Falha real de uma instrução SQL após o débito: a transação deve abortar.
+# A conexão independente observa o estado confirmado após o rollback.
+dsn="postgresql://lab:local-only@db/lab"
+_, baseline=call("/state")
+try:
+    with psycopg.connect(dsn) as db:
+        db.execute("UPDATE accounts SET balance=balance-1 WHERE id='a'")
+        db.execute("UPDATE accounts SET balance=-1 WHERE id='b'")
+except psycopg.errors.CheckViolation:
+    pass
+else:
+    raise AssertionError("constraint deveria abortar a transação")
+assert call("/state")[1] == baseline, "débito parcial sobreviveu ao rollback"
+# Dois snapshots READ COMMITTED podem divergir; REPEATABLE READ não.
+for isolation, expected_delta in (("READ COMMITTED", 1), ("REPEATABLE READ", 0)):
+    with psycopg.connect(dsn) as reader:
+        reader.execute("SET TRANSACTION ISOLATION LEVEL " + isolation)
+        first=reader.execute("SELECT balance FROM accounts WHERE id='b'").fetchone()[0]
+        assert transfer(uid(),1)==200
+        second=reader.execute("SELECT balance FROM accounts WHERE id='b'").fetchone()[0]
+        assert second-first==expected_delta, (isolation,first,second)
+    assert transfer(uid(),1,"b","a")==200
 print("PASS: duplicate, contention, conservation, rejection and conflict")
+print("PASS: rollback after SQL failure and MVCC isolation snapshots")
 ```
 
 ```bash
@@ -265,7 +296,7 @@ docker compose restart db
 curl http://localhost:8080/state
 ```
 
-Output esperado do smoke: `PASS: duplicate, contention, conservation, rejection and conflict`. Os retries do cliente tratam 502/503/504 e falhas de conexão, reutilizando o payload. Ao reiniciar o banco, espere readiness antes de consultar. O volume deve preservar dados. O teste não injeta crash entre as duas atualizações SQL; isso é uma extensão importante para testar atomicidade sob falha real.
+Output esperado do smoke: `PASS: duplicate, contention, conservation, rejection and conflict`. Os retries do cliente tratam 502/503/504 e falhas de conexão, reutilizando o payload e aplicando backoff exponencial com jitter. O endpoint /health consulta o banco; /state usa uma única instrução SQL para evitar misturar snapshots de saldos e contagem. Ao reiniciar o banco, espere readiness antes de consultar. O volume deve preservar dados. O smoke injeta uma violação de CHECK após um débito em uma conexão SQL independente, verifica rollback e compara snapshots READ COMMITTED e REPEATABLE READ. Não simula crash do processo nem prova recuperação de WAL. O output adicional esperado é `PASS: rollback after SQL failure and MVCC isolation snapshots`.
 
 Em READ COMMITTED, locks de linha e a constraint preservam os invariantes do exemplo. SERIALIZABLE pode requerer retry da transação inteira (SQLSTATE 40001). Ordem fixa de locks reduz deadlocks neste fluxo; não é garantia para código externo. Nginx não repete POST automaticamente neste projeto. O laboratório não implementa autenticação, TLS, HA, outbox nem benchmarks.
 
