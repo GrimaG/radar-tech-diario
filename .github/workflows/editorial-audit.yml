@@ -49,4 +49,5 @@ jobs:
           name: editorial-audit-${{ github.run_id }}
           path: .review-audit/
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 30
