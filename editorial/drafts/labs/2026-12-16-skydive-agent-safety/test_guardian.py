@@ -58,6 +58,39 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(PolicyError):
             self.gate.execute(Action('write', 'next.txt', 'x'))
 
+    def test_exact_expiry_and_invalid_ttl(self):
+        self.gate.execute(Action('write', 'a.txt', 'ok'))
+        action = Action('delete', 'a.txt')
+        for ttl in (0, -1, float('nan'), float('inf'), 301):
+            with self.assertRaises(PolicyError):
+                self.gate.issue_approval(action, ttl=ttl)
+        token = self.gate.issue_approval(action, ttl=2)
+        self.now += 2
+        with self.assertRaises(PolicyError):
+            self.gate.execute(action, approval=token)
+        self.assertTrue((self.root / 'a.txt').exists())
+
+    def test_stop_revokes_pending_and_blocks_issuance(self):
+        action = Action('delete', 'a.txt')
+        token = self.gate.issue_approval(action)
+        self.gate.stop()
+        self.assertFalse(self.gate.pending)
+        with self.assertRaises(PolicyError):
+            self.gate.issue_approval(action)
+        with self.assertRaises(PolicyError):
+            self.gate.execute(action, approval=token)
+
+    def test_approval_bound_to_exact_target(self):
+        for name in ('a.txt', 'b.txt'):
+            self.gate.execute(Action('write', name, 'ok'))
+        token = self.gate.issue_approval(Action('delete', 'a.txt'))
+        with self.assertRaises(PolicyError):
+            self.gate.execute(Action('delete', 'b.txt'), approval=token)
+        self.assertTrue((self.root / 'b.txt').exists())
+        with self.assertRaises(PolicyError):
+            self.gate.execute(Action('delete', 'a.txt'), approval=token)
+        self.assertTrue((self.root / 'a.txt').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
