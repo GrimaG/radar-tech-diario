@@ -22,7 +22,7 @@ class Action:
     kind: str
     name: str
     text: str = ''
-    origin: str = 'user'
+    origin: str = 'unknown'  # Sem autoridade por omissão; somente o host atribui user.
 
 
 class PolicyError(PermissionError):
@@ -53,6 +53,22 @@ class ToolGate:
         entry['mac'] = self.chain
         self.audit.append(entry)
 
+    @staticmethod
+    def verify_audit(entries: list[dict], key: bytes, expected_head: str) -> bool:
+        """Verifica integridade e ordem contra uma cabeça previamente confiável."""
+        previous = '0' * 64
+        for entry in entries:
+            payload = {k: v for k, v in entry.items() if k != 'mac'}
+            if payload.get('previous') != previous:
+                return False
+            computed = hmac.new(key, json.dumps(payload, sort_keys=True).encode(),
+                                hashlib.sha256).hexdigest()
+            mac = entry.get('mac')
+            if not isinstance(mac, str) or not hmac.compare_digest(computed, mac):
+                return False
+            previous = computed
+        return hmac.compare_digest(previous, expected_head)
+
     def issue_approval(self, action: Action, *, ttl=30) -> str:
         if action.origin != 'user' or action.kind != 'delete':
             raise PolicyError('aprovação só para delete solicitado pelo usuário')
@@ -65,7 +81,7 @@ class ToolGate:
             if len(self.pending) >= 1024:
                 raise PolicyError('limite de aprovações pendentes')
             token = secrets.token_urlsafe(24)
-            self.pending[token] = (self._identity(action), self.clock() + ttl)
+            self.pending[token] = (self._identity(action), now + ttl)
             return token
 
     def execute(self, action: Action, *, approval: str | None = None) -> str:
@@ -93,19 +109,36 @@ class ToolGate:
                 flags |= getattr(os, 'O_NOFOLLOW', 0)
                 try:
                     fd = os.open(target, flags, 0o600)
+                except FileExistsError:
+                    self._record(action, 'blocked-existing')
+                    raise PolicyError('arquivo já existe') from None
+                except OSError:
+                    self._record(action, 'io-error')
+                    raise
+                try:
+                    # O arquivo foi criado exclusivamente por nós; em erro, tente removê-lo.
                     with os.fdopen(fd, 'w', encoding='utf-8') as file:
                         file.write(action.text)
                         file.flush()
                         os.fsync(file.fileno())
-                except FileExistsError:
-                    self._record(action, 'blocked-existing')
-                    raise PolicyError('arquivo já existe') from None
+                except OSError:
+                    try:
+                        target.unlink()
+                    except OSError:
+                        self._record(action, 'io-error-cleanup-failed')
+                    else:
+                        self._record(action, 'io-error-rolled-back')
+                    raise
             else:
                 # Não permitir apagar symlink, mesmo após aprovação.
                 if target.is_symlink() or not target.is_file():
                     self._record(action, 'blocked-target')
                     raise PolicyError('destino ausente ou não regular')
-                target.unlink()
+                try:
+                    target.unlink()
+                except OSError:
+                    self._record(action, 'io-error')
+                    raise
             self._record(action, 'applied')
             return 'applied'
 

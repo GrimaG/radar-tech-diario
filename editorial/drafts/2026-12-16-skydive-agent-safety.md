@@ -44,11 +44,11 @@ Uma implementação genérica pode separar ações em classes. Ler arquivo de tr
 
 | Classe | Exemplo | Política de demonstração |
 |---|---|---|
-| Leitura sem efeito | Extrair informações de documento | Limitada ao workspace |
+| Leitura sem efeito | Extrair informações de documento | Fora do escopo do lab; em produção, limitar ao workspace |
 | Escrita de baixo impacto | Criar novo arquivo de nota | Allowlist e criação exclusiva |
 | Ação destrutiva | Apagar nota | Token de confirmação ligado à ação e TTL |
 | Entrada não confiável | Texto exibido em página | Nunca inicia ação de ferramenta por si só |
-| Interrupção | Usuário recupera controle | Bloquear ações seguintes imediatamente |
+| Interrupção | Usuário recupera controle | Bloquear ações após retorno do stop |
 
 A separação permite reduzir custo de verificação de ações simples sem renunciar à confirmação das sensíveis. É uma arquitetura de referência didática, **não** uma tabela oficial de permissões do Skydive.
 
@@ -58,13 +58,13 @@ Se oito threads tentarem escrever a mesma nota, garantir que só uma cria o arqu
 
 Já a operação de remoção faz `is_file()` e depois `unlink()`: há uma janela TOCTOU se outro processo com acesso à pasta puder trocar o path. Por isso o laboratório pressupõe **workspace privado**, sem outro escritor hostil. Numa automação corporativa, privilégios mínimos do usuário de serviço, operações por file handles, isolation boundaries e um broker de autorização importam mais do que uma checagem superficial do nome.
 
-A interrupção deve ser uma mudança observada pelo executor antes de **cada nova ação**. Nossa implementação define `stopped=True` e impede efeitos posteriores. Isso não cancela retroativamente uma escrita que já ocorreu; sistemas reais precisam de operações reversíveis quando possível e rastreabilidade de ações irrevogáveis.
+A interrupção deve ser uma mudança observada pelo executor antes de **cada nova ação**. Nossa implementação define `stopped=True` e impede efeitos posteriores a partir do retorno de `stop()`. Como usa o mesmo lock, uma ação em I/O pode atrasar o retorno; isto não é preempção. Isso não cancela retroativamente uma escrita que já ocorreu; sistemas reais precisam de operações reversíveis quando possível e rastreabilidade de ações irrevogáveis.
 
 ### 4. Idempotência e aprovação vinculada a um efeito exato
 
 A aprovação para remover `report.txt` não deveria permitir apagar `secret.txt` ou alterar o payload. Um token de confirmação precisa ser vinculado ao digest da ação específica, prazo de validade e consumo único. No laboratório, usamos um nonce opaco gerado por `secrets.token_urlsafe()`, armazenado com `sha256(kind,name,text,origin)` e expiração. Isso evita replay **dentro da mesma instância**, mas não entre processos ou após crash; para produção usaríamos um armazenamento transacional compartilhado.
 
-Confirmação de usuário também deve ser distinta de uma string num e-mail simulando “aprovado”. A API de aprovação não aceita `origin=screen`. Esse é o invariante central: **dados de tela não promovem a própria autoridade**. Uma trilha de auditoria registra decisão, recurso, timestamp e hash encadeado HMAC; manter essa trilha apenas em memória não fornece prova durável contra o próprio processo malicioso. Logs sensíveis não devem capturar conteúdo de tela indiscriminadamente.
+Confirmação de usuário também deve ser distinta de uma string num e-mail simulando “aprovado”. A API de aprovação não aceita `origin=screen`. Esse é o invariante central: **dados de tela não promovem a própria autoridade**. Uma trilha de auditoria registra decisão, recurso, timestamp e hash encadeado HMAC; um verificador detecta alteração, reordenação ou truncamento se a cabeça da cadeia for obtida independentemente; manter essa trilha apenas em memória não fornece prova durável contra o próprio processo malicioso. Logs sensíveis não devem capturar conteúdo de tela indiscriminadamente.
 
 ### 5. Observabilidade, privacidade e métricas que não enganam
 
@@ -87,7 +87,7 @@ Requer [Python 3.12+](https://www.python.org/downloads/), sem `pip`: `dataclasse
 ```text
 editorial/drafts/labs/2026-12-16-skydive-agent-safety/
 ├── guardian.py        # executor, policy, HMAC, lock e stop
-├── test_guardian.py   # oito testes reais, incluindo corrida de threads
+├── test_guardian.py   # doze testes reais, incluindo corrida de threads
 ├── compose.yaml       # um runner Python, nenhum serviço artificial
 ├── ci.sh
 └── README.md
@@ -101,10 +101,10 @@ class Action:
     kind: str
     name: str
     text: str = ""
-    origin: str = "user"
+    origin: str = "unknown"
 ```
 
-Uma interface real autenticaria a origem fora do payload controlado pelo modelo. Aqui `origin` é explícito para exercitar a política: na integração, a ferramenta deve receber a identidade do **host confiável**, nunca confiar numa string que um documento possa preencher. O test case de prompt injection constrói `Action("delete", "report.txt", origin="screen")` e exige bloqueio mesmo que o texto solicite remoção.
+Uma interface real autenticaria a origem fora do payload controlado pelo modelo. Aqui `origin` é explícito e sem autoridade por padrão (`unknown`) para exercitar a política: na integração, a ferramenta deve receber a identidade do **host confiável**, nunca confiar numa string que um documento possa preencher. O test case de prompt injection constrói `Action("delete", "report.txt", origin="screen")` e exige bloqueio mesmo que o texto solicite remoção.
 
 ### 2. Restringir nomes, operações e efeitos
 
@@ -123,11 +123,11 @@ A allowlist aceita apenas **um nome simples**, terminando em `.txt`, sem caminho
 
 ```python
 token = secrets.token_urlsafe(24)
-self.pending[token] = (self._identity(action), self.clock() + ttl)
+self.pending[token] = (self._identity(action), now + ttl)
 # Na execução, consume o token e compara digest, vencimento e origem.
 ```
 
-O token é *one-shot* (uso único). O relógio monotônico evita alterações do relógio civil; TTL positivo de até 300 segundos, expiração inclusiva e limite de 1024 tokens pendentes. Stop revoga tokens e impede emissão. Timestamps da auditoria são monotônicos, não UTC. O teste executa uma remoção aprovada, depois tenta reutilizar a mesma confirmação e exige `PolicyError`. Outro teste avança um relógio injetado para testar expiração sem pausas artificiais. O laboratório não exige envio de mensagem, permissão do desktop ou credencial real.
+O token é *one-shot* (uso único). O relógio monotônico evita alterações do relógio civil; TTL positivo de até 300 segundos, expiração inclusiva e limite de 1024 tokens pendentes. Stop revoga tokens e impede emissão; não interrompe uma syscall em andamento. Timestamps da auditoria são monotônicos, não UTC. O teste executa uma remoção aprovada, depois tenta reutilizar a mesma confirmação e exige `PolicyError`. Outro teste avança um relógio injetado para testar expiração sem pausas artificiais. O laboratório não exige envio de mensagem, permissão do desktop ou credencial real.
 
 ### 4. Testar corrida de threads e stop
 
@@ -138,7 +138,7 @@ python3 --version
 python3 -m unittest discover -v
 ```
 
-A saída esperada é **8 testes** terminando em `OK`. O teste `test_parallel_duplicate_and_stop` inicia **oito threads** em uma mesma instância de `ToolGate`; exige exatamente um sucesso para criar `shared.txt`. Em seguida chama `stop()` e prova que uma nova escrita é bloqueada. Isto **não** comprova locking entre containers ou máquinas diferentes; também não mede throughput do Skydive.
+A saída esperada é **12 testes** terminando em `OK`. O teste `test_parallel_duplicate_and_stop` inicia **oito threads** em uma mesma instância de `ToolGate`; exige exatamente um sucesso para criar `shared.txt`. Em seguida chama `stop()` e prova que uma nova escrita é bloqueada. Isto **não** comprova locking entre containers ou máquinas diferentes; também não mede throughput do Skydive.
 
 Opcionalmente, em dois terminais:
 
@@ -158,11 +158,13 @@ O `compose.yaml` sobe apenas um runner de Python, não microserviços nem um clo
 
 ### 5. Casos adversariais e limites de produção
 
-Os oito testes cobrem: escrita única e rejeição de duplicata; dados de tela tentando disparar comando; remoção com autorização e proteção a replay; expiração e traversal; concorrência de threads e interrupção. Também verificam expiração no instante exato, TTL inválido, revogação no stop e vinculação a outro alvo. São assertions reais contra arquivos temporários. O modelo não testa GUI real, rede, OS sandbox ou observação por vídeo; esses sistemas exigem outra matriz de qualidade, permissões do SO e avaliação de fontes externas.
+Os doze testes cobrem: escrita única e rejeição de duplicata; dados de tela tentando disparar comando; remoção com autorização e proteção a replay; expiração e traversal; concorrência de threads e interrupção. Também verificam expiração no instante exato, TTL inválido, revogação no stop, vinculação a outro alvo, limite de aprovações e liberação de slots expirados, rejeição de symlinks, falha de fsync (injetada deliberadamente num arquivo real), e detecção de alteração, reordenação e truncamento da trilha HMAC. São assertions reais contra arquivos temporários. O modelo não testa GUI real, rede, OS sandbox ou observação por vídeo; esses sistemas exigem outra matriz de qualidade, permissões do SO e avaliação de fontes externas.
 
 Para evoluir o exercício, externalize o registro de autorizações para um banco com constraint única e estado transacional (`issued → claimed → consumed/expired`), aplique isolamento entre tenants, mude para APIs de file descriptors que evitem TOCTOU, e persistência append-only de logs com chave fora do executor. Adicione watchdog para ações bloqueadas, política de timeout e reversão operacional quando possível.
 
-Uma falha de escrita ou fsync pode deixar arquivo parcial e sem registro final; o efeito e o audit log não formam uma transação. A origem deve ser autenticada pelo host e a classe não implementa leitura, apesar de a teoria discutir essa categoria.
+Uma falha de I/O após criação exclusiva tenta remover o arquivo criado e registra `io-error-rolled-back` ou `io-error-cleanup-failed`; em erro ao abrir ou remover, registra `io-error`. A falha é propagada ao chamador. A recuperação de uma escrita só é demonstrada para falha controlada de fsync: outro leitor poderia enxergar bytes parciais, a limpeza pode falhar, e um crash entre efeito e auditoria não é transacional. Persistência durável exigiria fsync de diretório e protocolo de recovery. O verificador HMAC recebe a cabeça esperada; sem âncora confiável externa, um atacante com a chave pode reescrever histórico, e um prefixo válido pode ocultar truncamento. A origem deve ser autenticada pelo host e a classe não implementa leitura, apesar de a teoria discutir essa categoria.
+
+O digest vincula o token ao nome e ao payload, e não à identidade persistente ou versão do arquivo: outro executor poderia substituir o recurso antes do consumo. Em produção, associe consentimento ao ID imutável/versão do objeto; mantenha o estado de autorização transacional e rejeite versões divergentes. O audit log é intencionalmente em memória e cresce sem limite neste exercício; monitore cardinalidade e retenção em uma implementação real.
 
 Um laboratório de segurança que não explicita suas **não-garantias** transmite confiança falsa. Nossa regra demonstrável é estreita: dentro desta instância Python e workspace privado, conteúdo classificado como não confiável não pode se autoautorizar como comando destrutivo. Qualquer escopo além disso precisaria de provas novas.
 
@@ -171,7 +173,7 @@ Um laboratório de segurança que não explicita suas **não-garantias** transmi
 1. Acrescente classe `read` com resultados redigidos e teste de não vazamento de arquivos fora do diretório.
 2. Faça duas instâncias com o mesmo diretório e reproduza a diferença entre lock local e exclusão do filesystem.
 3. Persista aprovações numa tabela com chave única e compare CAS com transação serializável; teste crash após claim.
-4. Implemente um verificador offline do HMAC encadeado que detecte alteração de evento e quebra de ordem, com chaves separadas do executor.
+4. Estenda o verificador HMAC existente para um processo independente com cabeça ancorada externamente, rotação de chaves e detecção de gaps após reinicialização.
 5. Meça latências p50/p95 de autorização com carga adversarial, separando decisão de policy de I/O no disco, sem atribuir números ao produto anunciado.
 
 ### Fontes e limites documentais
