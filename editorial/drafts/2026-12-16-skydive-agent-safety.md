@@ -16,6 +16,8 @@ draft: true
 
 Em **14 de dezembro de 2026**, a OpenAI anunciou o **Skydive**, interface de *computer use* (uso do computador por um agente de IA) integrada ao ChatGPT para macOS, lançada inicialmente para grupos elegíveis de usuários. O produto combina observação contínua da tela, interação por voz/texto e controle do cursor e de aplicativos. A [publicação oficial](https://openai.com/index/meet-skydive/) diz que a implementação passa de um ciclo de screenshots sob demanda para um fluxo de vídeo da área de trabalho. Isso permite observar mudanças enquanto ações acontecem, com áudio transmitido em streaming.
 
+**Atualização de 18/12/2026:** a OpenAI anunciou também disponibilidade no aplicativo desktop para Windows.
+
 Na medição divulgada pela empresa, a latência de resposta para uma ação foi **17× menor** na configuração Default e **26× menor** na Fastest em relação à implementação anterior usada como referência. Num benchmark de tarefas de desktop, a mesma comunicação informa cerca de **2 minutos por tarefa, contra 11 minutos** anteriormente; a comparação pertence ao ambiente e às métricas específicos do fornecedor, não estabelece ganho universal para qualquer sistema. A [Reuters, em 15 de dezembro](https://www.reuters.com/technology/what-is-openais-skydive-how-does-it-let-chatgpt-run-your-computer-2026-12-15/) relatou o anúncio e destacou que o aumento de velocidade exigiu outra abordagem de segurança. São fontes distintas — anúncio primário e cobertura independente —, e esta análise não presume acesso a implementação interna não pública.
 
 Por que isso interessa a um engenheiro sênior? Porque encurtar o loop **perceber → planejar → agir → observar** amplia a quantidade de ações capazes de ocorrer antes de um operador humano detectar uma decisão errada. Em sistemas de agentes, acelerar inferência e I/O torna ainda mais importante desacoplar o raciocínio probabilístico da **autorização determinística de efeitos**.
@@ -85,7 +87,7 @@ Requer [Python 3.12+](https://www.python.org/downloads/), sem `pip`: `dataclasse
 ```text
 editorial/drafts/labs/2026-12-16-skydive-agent-safety/
 ├── guardian.py        # executor, policy, HMAC, lock e stop
-├── test_guardian.py   # cinco testes reais, incluindo corrida de threads
+├── test_guardian.py   # oito testes reais, incluindo corrida de threads
 ├── compose.yaml       # um runner Python, nenhum serviço artificial
 ├── ci.sh
 └── README.md
@@ -115,7 +117,7 @@ if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.txt", action.name):
     raise PolicyError("nome fora da allowlist")
 ```
 
-A allowlist aceita apenas **um nome simples**, terminando em `.txt`, sem caminhos aninhados. Operações de escrita usam `O_EXCL` e, quando disponível, `O_NOFOLLOW`; repetição no mesmo nome falha, em vez de sobrescrever. O processo do laboratório só tem permissão sobre sua pasta privada. Essa modelagem de mínimo privilégio é intencional: não simulamos que uma regex possa proteger um agente com acesso irrestrito ao sistema operacional.
+A allowlist aceita apenas **um nome simples**, terminando em `.txt`, sem caminhos aninhados. Operações de escrita usam `O_EXCL` e, quando disponível, `O_NOFOLLOW`; repetição no mesmo nome falha, em vez de sobrescrever. O executor restringe seus próprios caminhos à pasta privada; o processo não tem sandbox de permissões do SO imposto pelo laboratório. Essa modelagem de mínimo privilégio é intencional: não simulamos que uma regex possa proteger um agente com acesso irrestrito ao sistema operacional.
 
 ### 3. Exigir aprovação rastreável para remoção
 
@@ -125,7 +127,7 @@ self.pending[token] = (self._identity(action), self.clock() + ttl)
 # Na execução, consume o token e compara digest, vencimento e origem.
 ```
 
-O token é *one-shot* (uso único). O teste executa uma remoção aprovada, depois tenta reutilizar a mesma confirmação e exige `PolicyError`. Outro teste avança um relógio injetado para testar expiração sem pausas artificiais. O laboratório não exige envio de mensagem, permissão do desktop ou credencial real.
+O token é *one-shot* (uso único). O relógio monotônico evita alterações do relógio civil; TTL positivo de até 300 segundos, expiração inclusiva e limite de 1024 tokens pendentes. Stop revoga tokens e impede emissão. Timestamps da auditoria são monotônicos, não UTC. O teste executa uma remoção aprovada, depois tenta reutilizar a mesma confirmação e exige `PolicyError`. Outro teste avança um relógio injetado para testar expiração sem pausas artificiais. O laboratório não exige envio de mensagem, permissão do desktop ou credencial real.
 
 ### 4. Testar corrida de threads e stop
 
@@ -136,7 +138,7 @@ python3 --version
 python3 -m unittest discover -v
 ```
 
-A saída esperada é **5 testes** terminando em `OK`. O teste `test_parallel_duplicate_and_stop` inicia **oito threads** em uma mesma instância de `ToolGate`; exige exatamente um sucesso para criar `shared.txt`. Em seguida chama `stop()` e prova que uma nova escrita é bloqueada. Isto **não** comprova locking entre containers ou máquinas diferentes; também não mede throughput do Skydive.
+A saída esperada é **8 testes** terminando em `OK`. O teste `test_parallel_duplicate_and_stop` inicia **oito threads** em uma mesma instância de `ToolGate`; exige exatamente um sucesso para criar `shared.txt`. Em seguida chama `stop()` e prova que uma nova escrita é bloqueada. Isto **não** comprova locking entre containers ou máquinas diferentes; também não mede throughput do Skydive.
 
 Opcionalmente, em dois terminais:
 
@@ -156,9 +158,11 @@ O `compose.yaml` sobe apenas um runner de Python, não microserviços nem um clo
 
 ### 5. Casos adversariais e limites de produção
 
-Os cinco testes cobrem: escrita única e rejeição de duplicata; dados de tela tentando disparar comando; remoção com autorização e proteção a replay; expiração e traversal; concorrência de threads e interrupção. São assertions reais contra arquivos temporários. O modelo não testa GUI real, rede, OS sandbox ou observação por vídeo; esses sistemas exigem outra matriz de qualidade, permissões do SO e avaliação de fontes externas.
+Os oito testes cobrem: escrita única e rejeição de duplicata; dados de tela tentando disparar comando; remoção com autorização e proteção a replay; expiração e traversal; concorrência de threads e interrupção. Também verificam expiração no instante exato, TTL inválido, revogação no stop e vinculação a outro alvo. São assertions reais contra arquivos temporários. O modelo não testa GUI real, rede, OS sandbox ou observação por vídeo; esses sistemas exigem outra matriz de qualidade, permissões do SO e avaliação de fontes externas.
 
 Para evoluir o exercício, externalize o registro de autorizações para um banco com constraint única e estado transacional (`issued → claimed → consumed/expired`), aplique isolamento entre tenants, mude para APIs de file descriptors que evitem TOCTOU, e persistência append-only de logs com chave fora do executor. Adicione watchdog para ações bloqueadas, política de timeout e reversão operacional quando possível.
+
+Uma falha de escrita ou fsync pode deixar arquivo parcial e sem registro final; o efeito e o audit log não formam uma transação. A origem deve ser autenticada pelo host e a classe não implementa leitura, apesar de a teoria discutir essa categoria.
 
 Um laboratório de segurança que não explicita suas **não-garantias** transmite confiança falsa. Nossa regra demonstrável é estreita: dentro desta instância Python e workspace privado, conteúdo classificado como não confiável não pode se autoautorizar como comando destrutivo. Qualquer escopo além disso precisaria de provas novas.
 
