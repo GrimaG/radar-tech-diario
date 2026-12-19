@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 1035" role="img" aria-labelledby="t d">
+<title id="t">Fronteiras de autoridade de um agente com ferramentas</title>
+<desc id="d">Observação alimenta contexto e proposta; separadamente o host autentica o pedido e atribui autoridade. O executor aplica regras a ambos, bloqueia solicitações inválidas, registra decisões e executa somente efeitos autorizados.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#58E1B4"/></marker><marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#60A5FA"/></marker><marker id="deny" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FB7185"/></marker></defs>
+<rect width="760" height="1035" fill="#101B2B"/>
+<g font-family="Arial,sans-serif">
+<text x="30" y="48" font-size="31" font-weight="bold" fill="#F1F5F9">Observação não é autoridade</text>
+<text x="30" y="80" font-size="21" fill="#AABCD0">Arquitetura conceitual de referência</text>
+<rect x="30" y="108" width="328" height="154" rx="15" fill="#192B40" stroke="#60A5FA" stroke-width="3"/>
+<text x="49" y="144" font-size="25" fill="#60A5FA" font-weight="bold">OBSERVAÇÃO</text>
+<text x="49" y="181" font-size="23" fill="#F1F5F9">Tela / página / ferramenta</text>
+<text x="49" y="223" font-size="23" fill="#FB7185">Dados não confiáveis</text>
+<rect x="402" y="108" width="328" height="154" rx="15" fill="#173B35" stroke="#58E1B4" stroke-width="3"/>
+<text x="421" y="144" font-size="25" fill="#58E1B4" font-weight="bold">PEDIDO</text>
+<text x="421" y="181" font-size="23" fill="#F1F5F9">Usuário autenticado</text>
+<text x="421" y="223" font-size="23" fill="#AABCD0">Canal confiável</text>
+<path d="M194 262V298" fill="none" stroke="#60A5FA" stroke-width="4" marker-end="url(#blue)"/>
+<path d="M566 262V298" fill="none" stroke="#58E1B4" stroke-width="4" marker-end="url(#arrow)"/>
+<rect x="30" y="305" width="328" height="120" rx="15" fill="#192B40" stroke="#60A5FA" stroke-width="2"/>
+<text x="49" y="345" font-size="26" fill="#F1F5F9" font-weight="bold">Modelo</text>
+<text x="49" y="382" font-size="23" fill="#AABCD0">Propõe ação (sem poder)</text>
+<rect x="402" y="305" width="328" height="120" rx="15" fill="#192B40" stroke="#58E1B4" stroke-width="2"/>
+<text x="421" y="345" font-size="26" fill="#F1F5F9" font-weight="bold">Host confiável</text>
+<text x="421" y="382" font-size="23" fill="#AABCD0">Atribui origem e escopo</text>
+<path d="M194 425V484" fill="none" stroke="#60A5FA" stroke-width="4" marker-end="url(#blue)"/>
+<path d="M566 425V484" fill="none" stroke="#58E1B4" stroke-width="4" marker-end="url(#arrow)"/>
+<rect x="30" y="491" width="700" height="191" rx="16" fill="#192B40" stroke="#FBBF24" stroke-width="3"/>
+<text x="55" y="535" font-size="27" font-weight="bold" fill="#FBBF24">POLICY ENFORCEMENT POINT</text>
+<text x="55" y="576" font-size="24" fill="#F1F5F9">Origem · escopo · stop · allowlist</text>
+<text x="55" y="614" font-size="24" fill="#F1F5F9">Ação destrutiva: confirmação vinculada</text>
+<text x="55" y="651" font-size="22" fill="#AABCD0">TTL + consumo único, sob lock local</text>
+<path d="M194 682V735" fill="none" stroke="#FB7185" stroke-width="4" marker-end="url(#deny)"/>
+<text x="212" y="717" font-size="21" fill="#FB7185">Negada</text>
+<path d="M566 682V735" fill="none" stroke="#58E1B4" stroke-width="4" marker-end="url(#arrow)"/>
+<text x="584" y="717" font-size="21" fill="#58E1B4">Permitida</text>
+<rect x="30" y="741" width="328" height="105" rx="14" fill="#4A303D" stroke="#FB7185" stroke-width="2"/>
+<text x="49" y="780" font-size="26" font-weight="bold" fill="#F1F5F9">Bloqueio</text><text x="49" y="816" font-size="23" fill="#F1F5F9">Nenhum efeito</text>
+<rect x="402" y="741" width="328" height="105" rx="14" fill="#173B35" stroke="#58E1B4" stroke-width="2"/>
+<text x="421" y="780" font-size="26" font-weight="bold" fill="#F1F5F9">Executor local</text><text x="421" y="816" font-size="23" fill="#F1F5F9">Filesystem privado</text>
+<path d="M194 846V872H380V898M566 846V872H380" fill="none" stroke="#AABCD0" stroke-width="3"/>
+<rect x="30" y="900" width="700" height="104" rx="14" fill="#192B40" stroke="#58E1B4" stroke-width="2"/>
+<text x="55" y="941" font-size="26" font-weight="bold" fill="#F1F5F9">Auditoria em memória</text>
+<text x="55" y="977" font-size="23" fill="#AABCD0">Decisão · resultado · HMAC encadeado</text>
+</g></svg>

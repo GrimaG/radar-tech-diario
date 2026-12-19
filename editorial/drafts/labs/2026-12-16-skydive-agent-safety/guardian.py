@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -21,7 +22,7 @@ class Action:
     kind: str
     name: str
     text: str = ''
-    origin: str = 'user'
+    origin: str = 'unknown'  # Sem autoridade por omissão; somente o host atribui user.
 
 
 class PolicyError(PermissionError):
@@ -29,7 +30,7 @@ class PolicyError(PermissionError):
 
 
 class ToolGate:
-    def __init__(self, workspace: Path, key: bytes, *, clock=time.time):
+    def __init__(self, workspace: Path, key: bytes, *, clock=time.monotonic):
         self.workspace = Path(workspace).resolve(strict=True)
         self.key, self.clock = key, clock
         self.lock = threading.RLock()
@@ -52,12 +53,35 @@ class ToolGate:
         entry['mac'] = self.chain
         self.audit.append(entry)
 
+    @staticmethod
+    def verify_audit(entries: list[dict], key: bytes, expected_head: str) -> bool:
+        """Verifica integridade e ordem contra uma cabeça previamente confiável."""
+        previous = '0' * 64
+        for entry in entries:
+            payload = {k: v for k, v in entry.items() if k != 'mac'}
+            if payload.get('previous') != previous:
+                return False
+            computed = hmac.new(key, json.dumps(payload, sort_keys=True).encode(),
+                                hashlib.sha256).hexdigest()
+            mac = entry.get('mac')
+            if not isinstance(mac, str) or not hmac.compare_digest(computed, mac):
+                return False
+            previous = computed
+        return hmac.compare_digest(previous, expected_head)
+
     def issue_approval(self, action: Action, *, ttl=30) -> str:
         if action.origin != 'user' or action.kind != 'delete':
             raise PolicyError('aprovação só para delete solicitado pelo usuário')
         with self.lock:
+            # Stop revoga a emissão; TTL usa relógio monotônico e limite explícito.
+            if self.stopped or not math.isfinite(ttl) or not 0 < ttl <= 300:
+                raise PolicyError('stop ou TTL inválido')
+            now = self.clock()
+            self.pending = {k: v for k, v in self.pending.items() if v[1] > now}
+            if len(self.pending) >= 1024:
+                raise PolicyError('limite de aprovações pendentes')
             token = secrets.token_urlsafe(24)
-            self.pending[token] = (self._identity(action), self.clock() + ttl)
+            self.pending[token] = (self._identity(action), now + ttl)
             return token
 
     def execute(self, action: Action, *, approval: str | None = None) -> str:
@@ -75,7 +99,7 @@ class ToolGate:
             if action.kind == 'delete':
                 # Confirmação vinculada a uma única ação, com TTL e consumo único.
                 data = self.pending.pop(approval, None) if approval else None
-                if not data or data[0] != self._identity(action) or self.clock() > data[1]:
+                if not data or data[0] != self._identity(action) or self.clock() >= data[1]:
                     self._record(action, 'blocked-approval')
                     raise PolicyError('aprovação inválida, expirada ou reutilizada')
             target = self.workspace / action.name
@@ -85,22 +109,40 @@ class ToolGate:
                 flags |= getattr(os, 'O_NOFOLLOW', 0)
                 try:
                     fd = os.open(target, flags, 0o600)
+                except FileExistsError:
+                    self._record(action, 'blocked-existing')
+                    raise PolicyError('arquivo já existe') from None
+                except OSError:
+                    self._record(action, 'io-error')
+                    raise
+                try:
+                    # O arquivo foi criado exclusivamente por nós; em erro, tente removê-lo.
                     with os.fdopen(fd, 'w', encoding='utf-8') as file:
                         file.write(action.text)
                         file.flush()
                         os.fsync(file.fileno())
-                except FileExistsError:
-                    self._record(action, 'blocked-existing')
-                    raise PolicyError('arquivo já existe') from None
+                except OSError:
+                    try:
+                        target.unlink()
+                    except OSError:
+                        self._record(action, 'io-error-cleanup-failed')
+                    else:
+                        self._record(action, 'io-error-rolled-back')
+                    raise
             else:
                 # Não permitir apagar symlink, mesmo após aprovação.
                 if target.is_symlink() or not target.is_file():
                     self._record(action, 'blocked-target')
                     raise PolicyError('destino ausente ou não regular')
-                target.unlink()
+                try:
+                    target.unlink()
+                except OSError:
+                    self._record(action, 'io-error')
+                    raise
             self._record(action, 'applied')
             return 'applied'
 
     def stop(self) -> None:
         with self.lock:
             self.stopped = True
+            self.pending.clear()
