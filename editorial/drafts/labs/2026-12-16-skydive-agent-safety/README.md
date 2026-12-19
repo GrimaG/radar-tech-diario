@@ -14,7 +14,7 @@ Este projeto ilustra **um policy enforcement point independente** e não usa o S
 | `guardian.py` | Action imutável, autorização explícita, allowlist de nomes e ferramentas, operação com efeitos, stop e trilha de auditoria HMAC encadeada em memória |
 | `test_guardian.py` | Injeção de comandos por origem não confiável, TTL/replay, nomes, concorrência intra-processo e stop |
 | `compose.yaml` | Apenas runner Python, não um simulador da arquitetura proprietária |
-| `ci.sh` | Execução real de cinco testes com Python no Docker |
+| `ci.sh` | Execução real de oito testes com Python no Docker |
 
 ## Rodar localmente
 
@@ -28,9 +28,12 @@ docker compose run --rm tester python -m unittest discover -v
 docker compose down --volumes --remove-orphans
 ```
 
-A saída **esperada** é cinco testes e `OK`. O teste de concorrência dispara oito threads tentando criar o mesmo nome e exige um único sucesso; isso não é benchmark de performance. O teste de prompt injection representa texto de tela como `origin="screen"` e prova que a policy recusa sua conversão em chamada de ferramenta autorizada.
+A saída **esperada** é oito testes e `OK`. O teste de concorrência dispara oito threads tentando criar o mesmo nome e exige um único sucesso; isso não é benchmark de performance. O teste de prompt injection representa texto de tela como `origin="screen"` e prova que a policy recusa sua conversão em chamada de ferramenta autorizada.
 
 ## Limites
+
+- TTL monotônico de até 300 segundos, expiração inclusiva, até 1024 aprovações pendentes; stop revoga tokens e impede emissão. Timestamps do audit log são monotônicos, não datas UTC.
+- A origem é fornecida pelo host confiável, não autenticada por esta classe. O processo não impõe sandbox do SO. Falhas de I/O podem deixar arquivo parcial e não gerar registro final; não há atomicidade entre efeito e auditoria.
 
 - Token de confirmação armazenado em memória, logo não é mecanismo distribuído ou durável; uma API real precisaria de armazenamento transacional, identidade autenticada e anti-replay entre workers.
 - A auditoria HMAC é uma demonstração: os registros e a chave estão no mesmo processo. Persistência verificável exigiria append-only log externo, rotação de chaves e assinaturas.
