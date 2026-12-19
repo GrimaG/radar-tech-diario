@@ -22,7 +22,8 @@
 <rect x="402" y="305" width="328" height="120" rx="15" fill="#192B40" stroke="#58E1B4" stroke-width="2"/>
 <text x="421" y="345" font-size="26" fill="#F1F5F9" font-weight="bold">Host confiável</text>
 <text x="421" y="382" font-size="23" fill="#AABCD0">Atribui origem e escopo</text>
-<path d="M194 425V484M566 425V484" fill="none" stroke="#58E1B4" stroke-width="4" marker-end="url(#arrow)"/>
+<path d="M194 425V484" fill="none" stroke="#60A5FA" stroke-width="4" marker-end="url(#blue)"/>
+<path d="M566 425V484" fill="none" stroke="#58E1B4" stroke-width="4" marker-end="url(#arrow)"/>
 <rect x="30" y="491" width="700" height="191" rx="16" fill="#192B40" stroke="#FBBF24" stroke-width="3"/>
 <text x="55" y="535" font-size="27" font-weight="bold" fill="#FBBF24">POLICY ENFORCEMENT POINT</text>
 <text x="55" y="576" font-size="24" fill="#F1F5F9">Origem · escopo · stop · allowlist</text>
