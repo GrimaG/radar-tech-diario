@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -29,7 +30,7 @@ class PolicyError(PermissionError):
 
 
 class ToolGate:
-    def __init__(self, workspace: Path, key: bytes, *, clock=time.time):
+    def __init__(self, workspace: Path, key: bytes, *, clock=time.monotonic):
         self.workspace = Path(workspace).resolve(strict=True)
         self.key, self.clock = key, clock
         self.lock = threading.RLock()
@@ -56,6 +57,13 @@ class ToolGate:
         if action.origin != 'user' or action.kind != 'delete':
             raise PolicyError('aprovação só para delete solicitado pelo usuário')
         with self.lock:
+            # Stop revoga a emissão; TTL usa relógio monotônico e limite explícito.
+            if self.stopped or not math.isfinite(ttl) or not 0 < ttl <= 300:
+                raise PolicyError('stop ou TTL inválido')
+            now = self.clock()
+            self.pending = {k: v for k, v in self.pending.items() if v[1] > now}
+            if len(self.pending) >= 1024:
+                raise PolicyError('limite de aprovações pendentes')
             token = secrets.token_urlsafe(24)
             self.pending[token] = (self._identity(action), self.clock() + ttl)
             return token
@@ -75,7 +83,7 @@ class ToolGate:
             if action.kind == 'delete':
                 # Confirmação vinculada a uma única ação, com TTL e consumo único.
                 data = self.pending.pop(approval, None) if approval else None
-                if not data or data[0] != self._identity(action) or self.clock() > data[1]:
+                if not data or data[0] != self._identity(action) or self.clock() >= data[1]:
                     self._record(action, 'blocked-approval')
                     raise PolicyError('aprovação inválida, expirada ou reutilizada')
             target = self.workspace / action.name
@@ -104,3 +112,4 @@ class ToolGate:
     def stop(self) -> None:
         with self.lock:
             self.stopped = True
+            self.pending.clear()
