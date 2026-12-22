@@ -13,7 +13,7 @@ class RejectedArchive(ValueError):
 
 
 def unpack_data(archive: Path, destination: Path, *, max_files=2000,
-                max_total_bytes=128 * 1024 * 1024) -> tuple[int, int]:
+                max_total_bytes=128 * 1024 * 1024, max_members=4000) -> tuple[int, int]:
     """Valida todos os metadados antes de publicar uma árvore imutável.
 
     A aplicação é responsável por oferecer um diretório-pai privado e impedir
@@ -29,13 +29,18 @@ def unpack_data(archive: Path, destination: Path, *, max_files=2000,
     seen: set[str] = set()
     files, declared_bytes = 0, 0
     with tarfile.open(archive, 'r:*') as tf:
-        members = tf.getmembers()
-        for member in members:
+        members = []
+        # Limita a enumeração antes de acumular todos os metadados.
+        for member in tf:
+            if len(members) >= max_members:
+                raise RejectedArchive('quota de membros excedida')
+            members.append(member)
             # Não aceitar nomes absolutos, .., nomes vazios ou tipos especiais.
             name = member.name.rstrip('/')
             path = PurePosixPath(name)
             if (not name or path.is_absolute() or '..' in path.parts
                     or any(p in ('', '.') for p in name.split('/'))
+                    or member.size < 0
                     or not (member.isdir() or member.isfile())):
                 raise RejectedArchive(f'membro não permitido: {member.name!r}')
             canonical = '/'.join(path.parts)

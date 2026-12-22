@@ -3,6 +3,7 @@ import io
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from safe_extract import RejectedArchive, unpack_data
@@ -20,8 +21,11 @@ class TestArchiveGate(unittest.TestCase):
         with tarfile.open(self.tar, 'w') as tf:
             for name, payload, kind in records:
                 meta = tarfile.TarInfo(name)
-                if kind == 'symlink':
-                    meta.type = tarfile.SYMTYPE
+                if kind == 'directory':
+                    meta.type = tarfile.DIRTYPE
+                    tf.addfile(meta)
+                elif kind in ('symlink', 'hardlink'):
+                    meta.type = tarfile.SYMTYPE if kind == 'symlink' else tarfile.LNKTYPE
                     meta.linkname = '../../secret'
                     tf.addfile(meta)
                 else:
@@ -57,6 +61,28 @@ class TestArchiveGate(unittest.TestCase):
                 with self.assertRaises(RejectedArchive):
                     unpack_data(self.tar, self.target, **opts)
                 self.assertFalse(self.target.exists())
+
+    def test_directory_member_quota(self):
+        self.make_tar([('a', '', 'directory'), ('b', '', 'directory')])
+        with self.assertRaises(RejectedArchive):
+            unpack_data(self.tar, self.target, max_members=1)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.root.glob('.tar-stage-*')), [])
+
+    def test_reject_hardlink(self):
+        self.make_tar([('link', '', 'hardlink')])
+        with self.assertRaises(RejectedArchive):
+            unpack_data(self.tar, self.target)
+        self.assertFalse(self.target.exists())
+
+    def test_cleanup_after_fsync_failure(self):
+        self.make_tar([('ok.txt', 'ok', 'file')])
+        # Injeta falha após escrita real, antes da publicação.
+        with patch('safe_extract.os.fsync', side_effect=OSError('disk failure')):
+            with self.assertRaises(OSError):
+                unpack_data(self.tar, self.target)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.root.glob('.tar-stage-*')), [])
 
     def test_never_overwrites_existing_tree(self):
         self.make_tar([('ok.txt', 'ok', 'file')])

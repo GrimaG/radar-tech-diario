@@ -25,13 +25,13 @@ docker compose run --rm tester python -m unittest discover -v
 docker compose down --volumes --remove-orphans
 ```
 
-Resultado esperado, não benchmark: **5 testes** e `OK`. Também é possível executar `bash ci.sh` depois de instalar Docker.
+Resultado esperado, não benchmark: **8 testes** e `OK`. Também é possível executar `bash ci.sh` depois de instalar Docker.
 
 ## Invariantes e falhas
 1. Nenhum nome absoluto, `..`, symlink, hardlink, device ou tipo fora da allowlist chega à escrita.
-2. Contagem e soma de bytes declarados são validadas antes de alocar o staging. Bytes efetivos são contados novamente durante a cópia.
+2. Até 4.000 membros (incluindo diretórios), 2.000 arquivos e soma de bytes declarados são validadas antes de alocar o staging. Bytes efetivos são contados novamente durante a cópia.
 3. Um diretório temporário privado recebe a árvore inteira. Só após finalização ocorre o rename para o destino final; exceções removem staging. O destino preexistente é recusado.
-4. Os testes incluem TAR misto válido+hostil; não deve restar diretório final.
+4. Os testes incluem quota de diretórios, hardlinks, falha de fsync injetada após escrita real e TAR misto válido+hostil; não deve restar diretório final.
 5. Cuidado: `os.rename()` não fornece `RENAME_NOREPLACE` universal. O exemplo **pressupõe diretório-pai privado sem escritores concorrentes**; um serviço multi-tenant precisaria de namespace isolado por upload, lock interprocesso ou syscall com semântica no-replace, fsync do diretório e medidas contra quotas de descompressão/CPU. `tarfile` ainda deve ser executado em ambiente com permissões mínimas.
 
 ## Relação com o artigo
