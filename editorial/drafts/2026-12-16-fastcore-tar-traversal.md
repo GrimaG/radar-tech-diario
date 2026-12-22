@@ -14,7 +14,7 @@ draft: true
 
 ### O fato verificável, sem pânico nem certeza fabricada
 
-Em 16 de dezembro de 2026, o CERT-In publicou a nota **CIVN-2026-0613** sobre o **CVE-2026-65320**, um problema de *path traversal* (travessia de diretórios) na função `untar_dir()` de `fastcore.xtras`. O alerta descreve arquivos TAR especialmente preparados que podem levar a escrita fora da pasta pretendida. A nota lista como afetadas versões até **2.2.44**; a [apuração do BleepingComputer, publicada em 14/12](https://www.bleepingcomputer.com/news/security/critical-python-fastcore-flaw-unpatched-5-months-after-disclosure/) cita o pesquisador Rahul Karne dizendo que observou implementação vulnerável também em versões posteriores, até 2.3.20. Há, portanto, diferença entre o intervalo apresentado pela nota oficial e o relato do pesquisador: não extrapolaremos a lista do CERT-In como garantia de segurança para versões novas.
+Em 16 de dezembro de 2026, o CERT-In publicou a nota **CIVN-2026-0613** sobre o **CVE-2026-65320**, um problema de *path traversal* (travessia de diretórios) na função `untar_dir()` de `fastcore.xtras`. O alerta descreve arquivos TAR especialmente preparados que podem levar a escrita fora da pasta pretendida. A nota lista como afetadas versões até **2.2.44**; a [apuração do BleepingComputer, publicada em 14/12](https://www.bleepingcomputer.com/news/security/critical-python-fastcore-flaw-unpatched-5-months-after-disclosure/) cita o pesquisador Rahul Karne dizendo que observou implementação vulnerável também em versões posteriores, até 2.3.20. Atualização de 22/12: o [registro reproduzido pela Tenable](https://www.tenable.com/cve/CVE-2026-65320), atualizado em 17/12, inclui até 2.3.20; a [análise independente da Phoenix Security](https://phoenix.security/fastcore-tar-slip-cve-2026-65320/) relata código equivalente em 2.3.21. Não inferimos uma versão corrigida a partir desses intervalos. Há, portanto, diferença entre o intervalo apresentado pela nota oficial e o relato do pesquisador: não extrapolaremos a lista do CERT-In como garantia de segurança para versões novas.
 
 Fontes: [CERT-In, 16/12/2026](https://www.cert-in.org.in/s2cMainServlet?VLCODE=CIVN-2026-0613&pageid=PUBVLNOTES01); [BleepingComputer, 14/12/2026](https://www.bleepingcomputer.com/news/security/critical-python-fastcore-flaw-unpatched-5-months-after-disclosure/); [issue do projeto](https://github.com/AnswerDotAI/fastcore/issues/974). A reportagem informa não ter identificado exploração confirmada até seu fechamento — ausência de relato **não** prova inexistência de ataque.
 
@@ -50,7 +50,7 @@ O cenário agrava-se quando o processo executa como usuário privilegiado, compa
 
 Nossa proposta aceita **somente diretórios e arquivos regulares**, com caminhos relativos simples. Recusamos links de qualquer espécie, devices, duplicatas e nomes suspeitos. O sistema valida metadados **antes** da escrita, contabiliza bytes reais **durante** a cópia e usa staging privado no mesmo filesystem para evitar que uma extração parcial se torne visível como um pacote válido.
 
-Há dois pontos independentes: **segurança de caminho** e **controle de recursos**. Um TAR com nomes corretos ainda pode anunciar muitos membros, arquivos gigantes, descompressão cara e exaustão de disco/CPU. Controlar número de arquivos e tamanho total declarado reduz risco; não é substituto de quotas do sistema operacional, cgroups e limite de duração em ambiente hostil.
+Há dois pontos independentes: **segurança de caminho** e **controle de recursos**. Um TAR com nomes corretos ainda pode anunciar muitos membros, arquivos gigantes, descompressão cara e exaustão de disco/CPU. Controlar número de membros (incluindo diretórios), arquivos e tamanho total declarado reduz risco; não é substituto de quotas do sistema operacional, cgroups e limite de duração em ambiente hostil.
 
 Python 3.14 mudou o filtro padrão de extração TAR para `data`. A [documentação oficial](https://docs.python.org/3/library/tarfile.html#extraction-filters) afirma que esse filtro reduz diversas classes de extração insegura, mas não elimina todos os riscos — inclusive consumo de recursos e efeitos parciais. Em Python anterior é recomendável configurar explicitamente `filter="data"` quando a política da aplicação o permitir. Um upgrade do runtime não substitui atualização ou isolamento de uma biblioteca afetada, muito menos uma revisão do uso específico.
 
@@ -70,7 +70,7 @@ A escolha de recusar symlinks significa rejeitar backups legítimos que dependam
 
 Imagine uma API que recebe um snapshot de dados e precisa disponibilizá-lo para um processador posterior. O formato aceito é `tar` com arquivos regulares ou pastas; todo pacote inválido deve falhar **sem expor diretório final parcial**. O exercício é de um único processo Python, sem broker, gateway ou banco artificial. O código está em [editorial/drafts/labs/2026-12-16-fastcore-tar-traversal](https://github.com/GrimaG/radar-tech-diario/tree/main/editorial/drafts/labs/2026-12-16-fastcore-tar-traversal) até aprovação da revisão; ao publicar, será promovido para `labs/`.
 
-Requisitos: negar `..` e nomes absolutos, recusar links e tipos especiais, limites de membros e bytes, escrita em staging, publicação ao final, não sobrescrever diretório existente. O contrato `unpack_data(archive, destination, max_files, max_total_bytes)` retorna a contagem e os bytes escritos; `RejectedArchive` indica rejeição da política; `FileExistsError` indica destino ocupado. Não há chamadas remotas nem credenciais.
+Requisitos: negar `..` e nomes absolutos, recusar links e tipos especiais, limites de membros e bytes, escrita em staging, publicação ao final, não sobrescrever diretório existente. O contrato `unpack_data(archive, destination, max_files, max_total_bytes, max_members)` retorna a contagem e os bytes escritos; `RejectedArchive` indica rejeição da política; `FileExistsError` indica destino ocupado. Não há chamadas remotas nem credenciais.
 
 ### Ambiente e instalação
 
@@ -96,11 +96,12 @@ name = member.name.rstrip("/")
 path = PurePosixPath(name)
 if (not name or path.is_absolute() or ".." in path.parts
         or any(p in ("", ".") for p in name.split("/"))
+        or member.size < 0
         or not (member.isdir() or member.isfile())):
     raise RejectedArchive(f"membro não permitido: {member.name!r}")
 ```
 
-Usar `PurePosixPath` é intencional: o formato TAR usa separadores de caminho POSIX mesmo num host Windows. A allowlist opera sobre a representação do arquivo, antes de qualquer operação de filesystem. Checamos também unicidade dos nomes normalizados e `max_files` / `max_total_bytes` antes de criar staging. Essa política não cobre todas as ambigüidades possíveis de sistemas de arquivos case-insensitive ou nomes especiais de Windows; rode o serviço de ingestão sob ambiente Linux controlado para esta demonstração.
+Usar `PurePosixPath` é intencional: o formato TAR usa separadores de caminho POSIX mesmo num host Windows. A allowlist opera sobre a representação do arquivo, antes de qualquer operação de filesystem. Checamos também unicidade dos nomes normalizados e `max_files` / `max_total_bytes` antes de criar staging. A enumeração incremental limita `max_members` (4.000 por padrão), inclusive diretórios, sem chamar `getmembers()`. Isso limita a lista de membros lógicos, não o custo de parsing de cabeçalhos estendidos, descompressão ou profundidade dos caminhos; mantenha limites externos. Essa política não cobre todas as ambigüidades possíveis de sistemas de arquivos case-insensitive ou nomes especiais de Windows; rode o serviço de ingestão sob ambiente Linux controlado para esta demonstração.
 
 ### 2. Copiar em streaming para staging e só depois publicar
 
@@ -128,7 +129,7 @@ python3 --version
 python3 -m unittest discover -v
 ```
 
-Saída esperada, sem inventar benchmark: cinco testes, incluindo `test_reject_parent_escape_without_artifact`, `test_reject_absolute_and_symlink`, `test_reject_duplicate_and_quota`, `test_never_overwrites_existing_tree` e `test_valid_atomic_tree`, terminando em `OK`.
+Saída esperada, sem inventar benchmark: oito testes, incluindo quota de diretórios, rejeição de hardlink, limpeza após falha de fsync injetada e `test_reject_parent_escape_without_artifact`, `test_reject_absolute_and_symlink`, `test_reject_duplicate_and_quota`, `test_never_overwrites_existing_tree` e `test_valid_atomic_tree`, terminando em `OK`.
 
 Alternativa Docker, com dois terminais se quiser acompanhar runner:
 
