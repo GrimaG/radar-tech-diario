@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 1060" role="img" aria-labelledby="t d">
+<title id="t">Ingestão USTAR: do upload à publicação no-replace</title>
+<desc id="d">Upload USTAR é fixado em snapshot limitado, os cabeçalhos são validados, a árvore é criada em staging, e uma syscall publica sem sobrescrever. Entradas rejeitadas nunca chegam ao destino final.</desc>
+<defs><marker id="ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#58E1B4"/></marker><marker id="bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FB7185"/></marker></defs>
+<rect width="760" height="1060" fill="#101B2B"/>
+<g font-family="Arial,sans-serif">
+<text x="28" y="48" fill="#F1F5F9" font-weight="bold" font-size="32">USTAR: dados não são autoridade</text>
+<text x="28" y="80" fill="#AABCD0" font-size="22">Pipeline de ingestão · reconstrução conceitual</text>
+<rect x="28" y="108" width="704" height="134" rx="15" fill="#192B40" stroke="#60A5FA" stroke-width="2"/>
+<text x="50" y="147" fill="#60A5FA" font-size="26" font-weight="bold">1. Upload → snapshot privado</text>
+<text x="50" y="184" fill="#F1F5F9" font-size="24">USTAR sem compressão · 160 MiB</text>
+<text x="50" y="216" fill="#AABCD0" font-size="22">Arquivo regular · cópia com limite físico</text>
+<path d="M380 242v40" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<rect x="28" y="289" width="704" height="206" rx="15" fill="#192B40" stroke="#FBBF24" stroke-width="3"/>
+<text x="50" y="329" fill="#FBBF24" font-size="26" font-weight="bold">2. Plano: cabeçalhos de 512 bytes</text>
+<text x="50" y="369" fill="#F1F5F9" font-size="24">Allowlist: arquivos e pastas regulares</text>
+<text x="50" y="403" fill="#AABCD0" font-size="22">4.000 membros · 6.000 nós · 16 níveis</text>
+<text x="50" y="436" fill="#AABCD0" font-size="22">2.000 arquivos · 128 MiB de dados</text>
+<text x="50" y="470" fill="#AABCD0" font-size="22">Nomes, duplicatas, checksum, tamanho, fim</text>
+<path d="M240 495v52" stroke="#FB7185" stroke-width="4" marker-end="url(#bad)"/>
+<text x="258" y="527" fill="#FB7185" font-size="21">Recusa</text>
+<path d="M570 495v52" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<text x="588" y="527" fill="#58E1B4" font-size="21">Aceite</text>
+<rect x="28" y="554" width="304" height="158" rx="14" fill="#48303D" stroke="#FB7185" stroke-width="2"/>
+<text x="49" y="594" fill="#FB7185" font-size="26" font-weight="bold">Bloqueio</text>
+<text x="49" y="632" fill="#F1F5F9" font-size="22">Links · traversal · PAX</text>
+<text x="49" y="666" fill="#F1F5F9" font-size="22">Quota · TAR inválido</text>
+<text x="49" y="694" fill="#AABCD0" font-size="20">Sem árvore publicada</text>
+<rect x="360" y="554" width="372" height="158" rx="14" fill="#192B40" stroke="#60A5FA" stroke-width="2"/>
+<text x="380" y="594" fill="#F1F5F9" font-size="26" font-weight="bold">3. Staging privado</text>
+<text x="380" y="631" fill="#AABCD0" font-size="22">Offsets validados · 64 KiB</text>
+<text x="380" y="665" fill="#AABCD0" font-size="22">Modo xb · fsync de arquivos</text>
+<text x="380" y="694" fill="#AABCD0" font-size="20">Erro: tentativa de limpeza</text>
+<path d="M546 712v46" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<rect x="28" y="765" width="704" height="133" rx="15" fill="#173B35" stroke="#58E1B4" stroke-width="3"/>
+<text x="50" y="803" fill="#58E1B4" font-size="26" font-weight="bold">4. renameat2(RENAME_NOREPLACE)</text>
+<text x="50" y="840" fill="#F1F5F9" font-size="24">Um vencedor por destino · sem overwrite</text>
+<text x="50" y="873" fill="#AABCD0" font-size="22">Destino visível completo após publicação</text>
+<text x="28" y="950" fill="#AABCD0" font-size="22">Limites: Linux, filesystem compatível, pai confiável.</text>
+<text x="28" y="984" fill="#AABCD0" font-size="22">Sem garantia de durabilidade após crash.</text>
+<text x="28" y="1018" fill="#AABCD0" font-size="22">Sem limite agregado de uploads concorrentes.</text>
+</g></svg>

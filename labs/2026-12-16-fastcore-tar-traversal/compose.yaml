@@ -1,0 +1,12 @@
+services:
+  tester:
+    image: python:3.12.12-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:ro
+    command: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import safe_extract; print('ready')"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
