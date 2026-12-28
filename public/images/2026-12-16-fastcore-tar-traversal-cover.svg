@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="t d">
+<title id="t">CVE-2026-65320: TAR sob controle de paths</title>
+<desc id="d">Um arquivo TAR aberto mostra uma entrada records segura e uma entrada ../../app/config fora da raiz, interceptada por uma barreira de quarentena. Não é reprodução de figura oficial.</desc>
+<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#101B2B"/><stop offset="1" stop-color="#152C43"/></linearGradient><pattern id="p" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#29465f" stroke-opacity=".22"/></pattern></defs>
+<rect width="1280" height="720" fill="url(#bg)"/><rect width="1280" height="720" fill="url(#p)"/>
+<text x="84" y="110" font-family="Arial,sans-serif" font-size="25" letter-spacing="4" fill="#58E1B4">RADAR TECH  /  SEGURANÇA  /  PYTHON</text>
+<text x="84" y="185" font-family="Arial,sans-serif" font-weight="bold" font-size="58" fill="#F1F5F9">Arquivos TAR não são</text><text x="84" y="251" font-family="Arial,sans-serif" font-weight="bold" font-size="58" fill="#F1F5F9">apenas dados</text>
+<text x="84" y="299" font-family="Arial,sans-serif" font-size="29" fill="#AABCD0">CVE-2026-65320  •  path traversal  •  staging</text>
+<g transform="translate(84 355)"><rect width="496" height="258" rx="22" fill="#192B40" stroke="#47708b" stroke-width="2"/><path d="M36 44h94l24 26h228v146H36Z" fill="#243c52" stroke="#60A5FA" stroke-width="3"/><text x="65" y="112" fill="#AABCD0" font-family="monospace" font-size="24">upload.tar / members</text><text x="65" y="157" fill="#58E1B4" font-family="monospace" font-size="24">records/2026.csv ✓</text><text x="65" y="199" fill="#FB7185" font-family="monospace" font-size="24">../../app/config ✕</text></g>
+<g transform="translate(700 358)"><rect width="440" height="257" rx="24" fill="#192B40" stroke="#FBBF24" stroke-width="3"/><path d="M40 40h360M40 208h360" stroke="#FBBF24" stroke-width="4"/><text x="53" y="101" font-size="28" font-family="Arial,sans-serif" fill="#F1F5F9">FRONTEIRA DE</text><text x="53" y="139" font-size="34" font-weight="bold" font-family="Arial,sans-serif" fill="#FBBF24">CONFIANÇA</text><text x="53" y="185" font-size="22" font-family="Arial,sans-serif" fill="#AABCD0">Validar antes de escrever</text></g>
+<path d="M586 489h99" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/><path d="m671 476 17 13-17 13" fill="none" stroke="#FBBF24" stroke-width="5"/>
+<text x="84" y="662" font-family="Arial,sans-serif" font-size="22" fill="#AABCD0">Threat model: arquivo hostil ≠ autoridade para escrever no host</text>
+</svg>

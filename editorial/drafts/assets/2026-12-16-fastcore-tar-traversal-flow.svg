@@ -1,20 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 770" role="img" aria-labelledby="t d">
-<title id="t">Política de ingestão TAR, quotas e publicação</title>
-<desc id="d">Duas trilhas: entradas hostis são recusadas ainda na inspeção; entradas permitidas são copiadas em streaming para staging privado e movidas para a pasta final.</desc>
-<rect width="1200" height="770" fill="#101B2B"/><text x="48" y="67" font-size="37" font-family="Arial,sans-serif" font-weight="bold" fill="#F1F5F9">Ingestão TAR: decisão antes do filesystem</text>
-<text x="48" y="106" font-size="21" font-family="Arial,sans-serif" fill="#AABCD0">Arquivo não confiável com metadados controlados pelo produtor</text>
-<rect x="48" y="145" width="440" height="520" rx="17" fill="#192B40" stroke="#60A5FA" stroke-width="2"/><text x="76" y="193" fill="#F1F5F9" font-size="27" font-weight="bold" font-family="Arial,sans-serif">Membros recebidos</text>
-<rect x="76" y="227" width="381" height="64" rx="10" fill="#23465a"/><text x="96" y="267" fill="#58E1B4" font-family="monospace" font-size="21">data/2026.csv</text>
-<rect x="76" y="313" width="381" height="64" rx="10" fill="#493544"/><text x="96" y="353" fill="#FB7185" font-family="monospace" font-size="21">../../app/config.py</text>
-<rect x="76" y="396" width="381" height="64" rx="10" fill="#493544"/><text x="96" y="436" fill="#FB7185" font-family="monospace" font-size="21">symlink -> /etc</text>
-<rect x="76" y="483" width="381" height="128" rx="11" fill="#233d52"/><text x="95" y="523" fill="#F1F5F9" font-size="20" font-family="Arial,sans-serif">Quotas e duplicatas:</text><text x="95" y="557" fill="#AABCD0" font-size="19" font-family="Arial,sans-serif">até 2.000 arquivos</text><text x="95" y="590" fill="#AABCD0" font-size="19" font-family="Arial,sans-serif">até 128 MiB declarados</text>
-<path d="M490 259H617" stroke="#58E1B4" stroke-width="4"/><path d="m607 249 12 10-12 10" stroke="#58E1B4" stroke-width="4" fill="none"/>
-<path d="M490 346H617M490 426H617" stroke="#FB7185" stroke-width="3" stroke-dasharray="12 8"/>
-<g transform="translate(634 147)"><rect width="512" height="132" rx="15" fill="#183c37" stroke="#58E1B4" stroke-width="2"/><text x="28" y="45" font-size="23" font-family="Arial,sans-serif" fill="#58E1B4">ALLOWLIST</text><text x="28" y="81" font-size="24" font-family="Arial,sans-serif" fill="#F1F5F9">Arquivos regulares + diretórios</text><text x="28" y="111" font-size="18" font-family="Arial,sans-serif" fill="#AABCD0">Todos os nomes validados antes do I/O</text></g>
-<g transform="translate(634 303)"><rect width="512" height="105" rx="15" fill="#48303d" stroke="#FB7185" stroke-width="2"/><text x="26" y="44" font-size="24" font-family="Arial,sans-serif" fill="#FB7185">DENY</text><text x="26" y="77" font-size="21" font-family="Arial,sans-serif" fill="#F1F5F9">../, absoluto, links e quota excedida</text></g>
-<path d="M880 279v11h290v199h-23" fill="none" stroke="#58E1B4" stroke-width="4"/><path d="m1159 477-12 12 12 12" fill="none" stroke="#58E1B4" stroke-width="4"/>
-<g transform="translate(634 438)"><rect width="512" height="105" rx="15" fill="#233c52" stroke="#60A5FA" stroke-width="2"/><text x="28" y="43" font-size="24" font-family="Arial,sans-serif" fill="#F1F5F9">.tar-stage-XXXX / streaming</text><text x="28" y="76" font-size="19" font-family="Arial,sans-serif" fill="#AABCD0">64 KiB por bloco · contagem real · fsync</text></g>
-<path d="M880 543v46" stroke="#58E1B4" stroke-width="4"/><path d="m869 577 11 13 11-13" fill="none" stroke="#58E1B4" stroke-width="4"/>
-<g transform="translate(634 603)"><rect width="512" height="96" rx="15" fill="#183c37" stroke="#58E1B4" stroke-width="3"/><text x="28" y="43" font-size="24" font-family="Arial,sans-serif" fill="#F1F5F9">rename(stage, published)</text><text x="28" y="73" font-size="19" font-family="Arial,sans-serif" fill="#AABCD0">Destino visível apenas ao final</text></g>
-<text x="48" y="733" font-size="20" fill="#AABCD0" font-family="Arial,sans-serif">Limite explícito: rename não garante no-replace entre processos concorrentes.</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 1060" role="img" aria-labelledby="t d">
+<title id="t">Ingestão USTAR: do upload à publicação no-replace</title>
+<desc id="d">Upload USTAR é fixado em snapshot limitado, os cabeçalhos são validados, a árvore é criada em staging, e uma syscall publica sem sobrescrever. Entradas rejeitadas nunca chegam ao destino final.</desc>
+<defs><marker id="ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#58E1B4"/></marker><marker id="bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FB7185"/></marker></defs>
+<rect width="760" height="1060" fill="#101B2B"/>
+<g font-family="Arial,sans-serif">
+<text x="28" y="48" fill="#F1F5F9" font-weight="bold" font-size="32">USTAR: dados não são autoridade</text>
+<text x="28" y="80" fill="#AABCD0" font-size="22">Pipeline de ingestão · reconstrução conceitual</text>
+<rect x="28" y="108" width="704" height="134" rx="15" fill="#192B40" stroke="#60A5FA" stroke-width="2"/>
+<text x="50" y="147" fill="#60A5FA" font-size="26" font-weight="bold">1. Upload → snapshot privado</text>
+<text x="50" y="184" fill="#F1F5F9" font-size="24">USTAR sem compressão · 160 MiB</text>
+<text x="50" y="216" fill="#AABCD0" font-size="22">Arquivo regular · cópia com limite físico</text>
+<path d="M380 242v40" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<rect x="28" y="289" width="704" height="206" rx="15" fill="#192B40" stroke="#FBBF24" stroke-width="3"/>
+<text x="50" y="329" fill="#FBBF24" font-size="26" font-weight="bold">2. Plano: cabeçalhos de 512 bytes</text>
+<text x="50" y="369" fill="#F1F5F9" font-size="24">Allowlist: arquivos e pastas regulares</text>
+<text x="50" y="403" fill="#AABCD0" font-size="22">4.000 membros · 6.000 nós · 16 níveis</text>
+<text x="50" y="436" fill="#AABCD0" font-size="22">2.000 arquivos · 128 MiB de dados</text>
+<text x="50" y="470" fill="#AABCD0" font-size="22">Nomes, duplicatas, checksum, tamanho, fim</text>
+<path d="M240 495v52" stroke="#FB7185" stroke-width="4" marker-end="url(#bad)"/>
+<text x="258" y="527" fill="#FB7185" font-size="21">Recusa</text>
+<path d="M570 495v52" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<text x="588" y="527" fill="#58E1B4" font-size="21">Aceite</text>
+<rect x="28" y="554" width="304" height="158" rx="14" fill="#48303D" stroke="#FB7185" stroke-width="2"/>
+<text x="49" y="594" fill="#FB7185" font-size="26" font-weight="bold">Bloqueio</text>
+<text x="49" y="632" fill="#F1F5F9" font-size="22">Links · traversal · PAX</text>
+<text x="49" y="666" fill="#F1F5F9" font-size="22">Quota · TAR inválido</text>
+<text x="49" y="694" fill="#AABCD0" font-size="20">Sem árvore publicada</text>
+<rect x="360" y="554" width="372" height="158" rx="14" fill="#192B40" stroke="#60A5FA" stroke-width="2"/>
+<text x="380" y="594" fill="#F1F5F9" font-size="26" font-weight="bold">3. Staging privado</text>
+<text x="380" y="631" fill="#AABCD0" font-size="22">Offsets validados · 64 KiB</text>
+<text x="380" y="665" fill="#AABCD0" font-size="22">Modo xb · fsync de arquivos</text>
+<text x="380" y="694" fill="#AABCD0" font-size="20">Erro: tentativa de limpeza</text>
+<path d="M546 712v46" stroke="#58E1B4" stroke-width="4" marker-end="url(#ok)"/>
+<rect x="28" y="765" width="704" height="133" rx="15" fill="#173B35" stroke="#58E1B4" stroke-width="3"/>
+<text x="50" y="803" fill="#58E1B4" font-size="26" font-weight="bold">4. renameat2(RENAME_NOREPLACE)</text>
+<text x="50" y="840" fill="#F1F5F9" font-size="24">Um vencedor por destino · sem overwrite</text>
+<text x="50" y="873" fill="#AABCD0" font-size="22">Destino visível completo após publicação</text>
+<text x="28" y="950" fill="#AABCD0" font-size="22">Limites: Linux, filesystem compatível, pai confiável.</text>
+<text x="28" y="984" fill="#AABCD0" font-size="22">Sem garantia de durabilidade após crash.</text>
+<text x="28" y="1018" fill="#AABCD0" font-size="22">Sem limite agregado de uploads concorrentes.</text>
+</g></svg>
